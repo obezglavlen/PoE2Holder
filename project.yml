@@ -1,0 +1,41 @@
+name: Poe2Holder
+options:
+  bundleIdPrefix: com.poe2holder
+  deploymentTarget:
+    macOS: "14.0"
+  xcodeVersion: "16.0"
+settings:
+  base:
+    SWIFT_VERSION: "6.0"
+    ENABLE_USER_SCRIPT_SANDBOXING: "NO"
+targets:
+  Poe2Holder:
+    type: application
+    platform: macOS
+    sources:
+      - path: Sources/Poe2Holder
+    info:
+      path: Sources/Poe2Holder/Info.plist
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: com.poe2holder.app
+        INFOPLIST_FILE: Sources/Poe2Holder/Info.plist
+        GENERATE_INFOPLIST_FILE: "NO"
+    preBuildScripts:
+      - name: "SwiftLint"
+        script: |
+          if which swiftlint > /dev/null; then
+            swiftlint --config .swiftlint.yml
+          fi
+        basedOnDependencyAnalysis: false
+  Poe2HolderTests:
+    type: bundle.unit-test
+    platform: macOS
+    sources:
+      - path: Sources/Poe2HolderTests
+    dependencies:
+      - target: Poe2Holder
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: com.poe2holder.tests
+        GENERATE_INFOPLIST_FILE: "YES"

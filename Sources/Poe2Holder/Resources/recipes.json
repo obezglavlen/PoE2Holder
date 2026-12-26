@@ -1,0 +1,86 @@
+[
+  {
+    "id": "magic_to_rare",
+    "name": "Magic → Rare",
+    "description": "Turn a magic item with one good mod into a rare",
+    "targetItemTypes": [],
+    "targetRarity": "magic",
+    "steps": [
+      { "order": 1, "action": "Orb of Transmutation", "quantity": 1, "note": "Make the item magic" },
+      { "order": 2, "action": "Orb of Augmentation", "quantity": 1, "note": "Add a second mod if needed" },
+      { "order": 3, "action": "Regal Orb", "quantity": 1, "note": "Upgrade to rare, adding one mod" },
+      { "order": 4, "action": "Exalted Orb", "quantity": 3, "note": "Fill remaining mod slots" }
+    ],
+    "notes": "Use when you have a magic item with a good mod you want to build on."
+  },
+  {
+    "id": "reroll_rare",
+    "name": "Reroll Rare",
+    "description": "Reroll all explicit modifiers on a rare item",
+    "targetItemTypes": [],
+    "targetRarity": "rare",
+    "steps": [
+      { "order": 1, "action": "Chaos Orb", "quantity": 1, "note": "Rerolls all explicit modifiers" }
+    ],
+    "notes": "Repeat until you hit desirable mods. Use sparingly — chaos can be better spent on trade."
+  },
+  {
+    "id": "upgrade_normal_to_rare",
+    "name": "Normal → Rare",
+    "description": "Full craft: normal white item to a 6-mod rare",
+    "targetItemTypes": [],
+    "targetRarity": "normal",
+    "steps": [
+      { "order": 1, "action": "Orb of Transmutation", "quantity": 1, "note": "Normal → Magic (1 mod)" },
+      { "order": 2, "action": "Orb of Augmentation", "quantity": 1, "note": "Add second mod" },
+      { "order": 3, "action": "Regal Orb", "quantity": 1, "note": "Magic → Rare (3 mods)" },
+      { "order": 4, "action": "Exalted Orb", "quantity": 3, "note": "Fill remaining 3 mod slots" },
+      { "order": 5, "action": "Vaal Orb", "quantity": 0, "note": "Optional: corrupt for special outcome" }
+    ],
+    "notes": "Best on a high item level base. Check the mod pool first."
+  },
+  {
+    "id": "add_mod",
+    "name": "Add Mod to Rare",
+    "description": "Add a random mod to an open affix slot",
+    "targetItemTypes": [],
+    "targetRarity": "rare",
+    "steps": [
+      { "order": 1, "action": "Exalted Orb", "quantity": 1, "note": "Adds one random mod to an open affix slot" }
+    ],
+    "notes": "Check how many prefixes/suffixes the item already has before exalting."
+  },
+  {
+    "id": "remove_mod",
+    "name": "Remove a Mod",
+    "description": "Remove one random explicit modifier",
+    "targetItemTypes": [],
+    "targetRarity": "rare",
+    "steps": [
+      { "order": 1, "action": "Orb of Annulment", "quantity": 1, "note": "Removes one random explicit mod" }
+    ],
+    "notes": "Risk: may remove your best mod. Use on items with 4+ mods where losing one is acceptable."
+  },
+  {
+    "id": "corrupt_item",
+    "name": "Corrupt Item",
+    "description": "Vaal the item for a chance at special implicit or mods",
+    "targetItemTypes": [],
+    "targetRarity": "rare",
+    "steps": [
+      { "order": 1, "action": "Vaal Orb", "quantity": 1, "note": "Corrupts the item — irreversible" }
+    ],
+    "notes": "Possible outcomes: nothing, add corrupted implicit, reroll to rare with corrupted mods, destroy. Cannot modify after."
+  },
+  {
+    "id": "add_bench_mod",
+    "name": "Add Bench Crafted Mod",
+    "description": "Add a crafted (bench) modifier to the item",
+    "targetItemTypes": [],
+    "targetRarity": "rare",
+    "steps": [
+      { "order": 1, "action": "Your chosen bench craft", "quantity": 1, "note": "Select from crafting bench in-game" }
+    ],
+    "notes": "You can replace the bench mod at any time with a different one."
+  }
+]

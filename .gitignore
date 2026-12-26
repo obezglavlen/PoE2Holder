@@ -1,0 +1,33 @@
+# macOS
+.DS_Store
+*.swp
+
+# Xcode / XcodeGen
+Poe2Holder.xcodeproj/
+*.xcworkspace
+*.xcuserdata
+*.xcuserstate
+DerivedData/
+build/
+.build/
+*.xccheckout
+*.moved-aside
+
+# SwiftPM
+.swiftpm/
+Package.resolved
+
+# Test artifacts / coverage
+*.profraw
+*.profdata
+default.profraw
+
+# Build output / distribution
+dist/
+*.zip
+
+# App runtime data (if a copy ever lands in repo)
+Library/
+
+# Misc
+*.log

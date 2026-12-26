@@ -1,5 +1,6 @@
 import SwiftUI
 import AppKit
+import CoreText
 
 @main
 struct Poe2HolderApp: App {
@@ -8,21 +9,28 @@ struct Poe2HolderApp: App {
 
     var body: some Scene {
         Window("Poe2Holder", id: "main") {
-            Group {
-                if !appModel.isSetupComplete {
-                    OnboardingView()
-                        .frame(width: 500, height: 560)
-                } else {
-                    ContentView()
+            ZStack {
+                Group {
+                    if !appModel.isSetupComplete {
+                        OnboardingView()
+                    } else {
+                        ContentView()
+                    }
                 }
+
+                WindowConfigurator()
+                    .allowsHitTesting(false)
             }
+            .background(Theme.abyss)
             .environment(appModel)
             .environment(\.priceEstimator, appDelegate.priceEstimator)
             .environment(\.tradeClient, appDelegate.tradeClient)
+            .environment(\.craftPlanner, appDelegate.craftPlanner)
+            .preferredColorScheme(.dark)
+            .tint(Theme.accent)
             .task {
                 let store = DataStore.shared
                 if store.isSetupComplete {
-                    appModel.isSetupComplete = true
                     appModel.gamePath = store.gamePath
                     appModel.logPath = store.logPath
                 }
@@ -42,12 +50,15 @@ struct Poe2HolderApp: App {
             }
         }
         .windowStyle(.hiddenTitleBar)
-        .windowResizability(.contentSize)
+        .windowResizability(.contentMinSize)
         .defaultSize(width: 440, height: 700)
-
-        Settings {
-            SettingsView()
-                .environment(appModel)
+        .commands {
+            CommandGroup(replacing: .appSettings) {
+                Button("Settings…") {
+                    appDelegate.showSettings()
+                }
+                .keyboardShortcut(",", modifiers: .command)
+            }
         }
     }
 }
@@ -57,6 +68,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     let cache: CacheStore
     let tradeClient: TradeClient
     let scoutClient: Poe2ScoutClient
+    let craftPlanner: CraftPlanner
     let modMatcher: ModMatcher
     let priceEstimator: PriceEstimator
 
@@ -65,6 +77,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private let hotkeyManager = HotkeyManager()
     private var floatingPanelManager: FloatingPanelManager?
     private var searchGeneration = 0
+    private var statusItem: NSStatusItem?
 
     override init() {
         let cache = CacheStore()
@@ -74,6 +87,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         self.cache = cache
         self.tradeClient = tradeClient
         self.scoutClient = scoutClient
+        self.craftPlanner = CraftPlanner(scoutClient: scoutClient, cache: cache)
         self.modMatcher = modMatcher
         self.priceEstimator = PriceEstimator(
             tradeClient: tradeClient,
@@ -81,15 +95,32 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             cache: cache,
             modMatcher: modMatcher
         )
+        // Register fonts before any view body runs, so first-use font probes see them.
+        Self.registerBundledFonts()
         super.init()
     }
 
     func applicationDidFinishLaunching(_ notification: Notification) {
+        NSApp.appearance = NSAppearance(named: .darkAqua)
         NSApp.setActivationPolicy(.regular)
         Logger.log("App started")
 
+        let statusItem = NSStatusBar.system.statusItem(withLength: NSStatusItem.variableLength)
+        statusItem.button?.title = "P2H"
+        let menu = NSMenu()
+        let showItem = NSMenuItem(title: "Show Window", action: #selector(showMainWindow), keyEquivalent: "")
+        showItem.target = self
+        menu.addItem(showItem)
+        let settingsItem = NSMenuItem(title: "Settings...", action: #selector(showSettings), keyEquivalent: ",")
+        settingsItem.target = self
+        menu.addItem(settingsItem)
+        menu.addItem(.separator())
+        menu.addItem(NSMenuItem(title: "Quit", action: #selector(NSApplication.terminate(_:)), keyEquivalent: "q"))
+        statusItem.menu = menu
+        self.statusItem = statusItem
+
         AutoCopy.startTracking()
-        if !AutoCopy.accessibilityTrusted() {
+        if DataStore.shared.autoCopyEnabled, !AutoCopy.accessibilityTrusted() {
             Logger.log("Accessibility not trusted at launch; prompting")
             AutoCopy.requestAccessibility()
         }
@@ -144,13 +175,38 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         }
     }
 
+    private static func registerBundledFonts() {
+        let urls = Bundle.main.urls(forResourcesWithExtension: "ttf", subdirectory: nil) ?? []
+        guard !urls.isEmpty else {
+            Logger.log("No bundled fonts found")
+            return
+        }
+        let registered = urls.filter { CTFontManagerRegisterFontsForURL($0 as CFURL, .process, nil) }.count
+        Logger.log("Registered \(registered) bundled fonts")
+    }
+
     func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool {
         false
     }
 
     func applicationWillTerminate(_ notification: Notification) {
         hotkeyManager.unregister()
+        if let statusItem { NSStatusBar.system.removeStatusItem(statusItem) }
         Logger.log("App terminated")
+    }
+
+    @objc private func showMainWindow() {
+        NSApp.activate(ignoringOtherApps: true)
+        for window in NSApp.windows
+        where window.title.contains("Poe2Holder") || window.identifier?.rawValue == "main" {
+            window.makeKeyAndOrderFront(nil)
+        }
+    }
+
+    @objc func showSettings() {
+        appModel?.showsSettings = true
+        appModel?.settingsSection = .game
+        showMainWindow()
     }
 
     /// Re-register hotkeys from persisted settings.
@@ -196,13 +252,19 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
     /// Send the in-game advanced copy key combo, then read the clipboard and search.
     private func sendCopyAndCheck(keepToggledMods: Bool) async {
-        guard ensureAccessibilityOrShowGuide() else { return }
-        let outcome = await AutoCopy.sendAdvancedCopy()
-        guard outcome.trusted else {
-            panelManager().showAccessibilityGuide()
-            return
+        if DataStore.shared.autoCopyEnabled {
+            guard ensureAccessibilityOrShowGuide() else { return }
+            let outcome = await AutoCopy.sendAdvancedCopy()
+            guard outcome.trusted else {
+                panelManager().showAccessibilityGuide()
+                return
+            }
+            await priceCheckFromClipboard(keepToggledMods: keepToggledMods, autoCopy: outcome)
+        } else {
+            Logger.log("Auto-copy disabled; reading clipboard directly")
+            let outcome = AutoCopyOutcome(trusted: false, beforeChangeCount: nil, didChange: false, targetName: nil)
+            await priceCheckFromClipboard(keepToggledMods: keepToggledMods, autoCopy: outcome)
         }
-        await priceCheckFromClipboard(keepToggledMods: keepToggledMods, autoCopy: outcome)
     }
 
     /// Read the clipboard after an auto-copy attempt. Without Accessibility permission we fall back
@@ -291,20 +353,35 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     /// Open the floating panel for the clipboard item without searching.
     private func openPanelForClipboard() async {
         searchGeneration += 1
-        guard ensureAccessibilityOrShowGuide() else { return }
-        let outcome = await AutoCopy.sendAdvancedCopy()
-        guard outcome.trusted else {
-            panelManager().showAccessibilityGuide()
-            return
+        if DataStore.shared.autoCopyEnabled {
+            guard ensureAccessibilityOrShowGuide() else { return }
+            let outcome = await AutoCopy.sendAdvancedCopy()
+            guard outcome.trusted else {
+                panelManager().showAccessibilityGuide()
+                return
+            }
+            let item: ParsedItem
+            switch await readItem(after: outcome, context: "Quick trade") {
+            case .item(let parsed):
+                item = parsed
+            case .failure(let message):
+                panelManager().showError(message)
+                return
+            }
+            showQuickTradePanel(for: item)
+        } else {
+            Logger.log("Auto-copy disabled; reading clipboard directly (Quick trade)")
+            switch parseCurrentClipboard(context: "Quick trade") {
+            case .item(let item):
+                showQuickTradePanel(for: item)
+            case .failure(let message):
+                panelManager().showError(message)
+            }
         }
-        let item: ParsedItem
-        switch await readItem(after: outcome, context: "Quick trade") {
-        case .item(let parsed):
-            item = parsed
-        case .failure(let message):
-            panelManager().showError(message)
-            return
-        }
+    }
+
+    /// Shared tail for the quick-trade hotkey: log and open the panel.
+    private func showQuickTradePanel(for item: ParsedItem) {
         Logger.log("Quick trade panel: \(item.rarity.rawValue) \(item.name), mods: \(item.allMods.count)")
         let manager = panelManager()
         manager.showPriceCheck(item: item, isLoading: false)

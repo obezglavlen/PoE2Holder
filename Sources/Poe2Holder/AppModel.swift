@@ -8,9 +8,13 @@ final class AppModel {
     var gamePath: String?
     var logPath: String?
     var currentLeague: String = "Standard"
-    var isOnlineOnly: Bool = false
-    var discoveredBottlePath: String?
     var isSetupComplete: Bool = false
+    var showsSettings: Bool = false
+    var settingsSection: SettingsSection = .game
+
+    init() {
+        isSetupComplete = DataStore.shared.isSetupComplete
+    }
 
     var hotkey: HotkeySettings = .default
     var quickTradeHotkey: HotkeySettings = .quickTrade
@@ -31,16 +35,13 @@ final class AppModel {
         case waystones = "Waystones"
         case trade = "Trade"
         case craft = "Craft"
+    }
 
-        var icon: String {
-            switch self {
-            case .priceCheck: "tag"
-            case .itemInfo: "info.circle"
-            case .waystones: "diamond"
-            case .trade: "arrow.triangle.swap"
-            case .craft: "hammer"
-            }
-        }
+    enum SettingsSection: String, CaseIterable {
+        case game = "Game"
+        case hotkeys = "Hotkeys"
+        case cache = "Cache"
+        case logs = "Logs"
     }
 
     /// Fetch league names from the trade API and update the pickers.

@@ -701,7 +701,7 @@ struct PriceSummaryView: View {
     private func openInTrade(league: String, searchId: String?) {
         let unreserved = CharacterSet(charactersIn: "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-._~")
         let leagueEncoded = league.addingPercentEncoding(withAllowedCharacters: unreserved) ?? league
-        var urlString = "https://pathofexile2.com/trade/search/poe2/\(leagueEncoded)"
+        var urlString = "https://www.pathofexile.com/trade2/search/poe2/\(leagueEncoded)"
         if let searchId, !searchId.isEmpty,
            let encoded = searchId.addingPercentEncoding(withAllowedCharacters: unreserved) {
             urlString += "/\(encoded)"

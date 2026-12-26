@@ -2,50 +2,19 @@ import SwiftUI
 
 struct TradeView: View {
     @Environment(AppModel.self) private var appModel
+    @Environment(\.tradeClient) private var tradeClient
     @State private var results: [FetchedListing] = []
     @State private var isLoading = false
     @State private var errorMessage: String?
 
     // Filters
     @State private var selectedLeague = "Standard"
-    @State private var selectedCategory: String?
     @State private var selectedRarity = "rare"
     @State private var itemName = ""
     @State private var ilvlMin = ""
     @State private var ilvlMax = ""
-    @State private var qualityMin = ""
-    @State private var priceMax = ""
-    @State private var selectedCurrency = "chaos"
-
-    // Equipment filters
-    @State private var dpsMin = ""
-    @State private var dpsMax = ""
-    @State private var pdpsMin = ""
-    @State private var edpsMin = ""
-    @State private var armourMin = ""
-    @State private var evasionMin = ""
-    @State private var esMin = ""
-    @State private var apsMin = ""
-
-    // Requirements
-    @State private var lvlMax = ""
-    @State private var strMin = ""
-    @State private var dexMin = ""
-    @State private var intMin = ""
-
-    // Misc
-    @State private var isCorrupted: Bool? = nil
-    @State private var showCorrupted = false
-    @State private var isIdentified = true
-    @State private var selectedListed: String?
-
-    // Mods
-    @State private var statFilters: [StatFilterRow] = []
 
     private let rarities = ["any", "normal", "magic", "rare", "unique"]
-    private let listingTimes = ["Any Time", "1 hour", "3 hours", "12 hours", "1 day", "3 days", "1 week", "2 weeks", "1 month"]
-    private let listingTimeKeys = [nil, "1hour", "3hours", "12hours", "1day", "3days", "1week", "2weeks", "1month"]
-    private let currencies = ["chaos", "exalted", "divine", "alch", "regal", "vaal", "annul"]
 
     var body: some View {
         VStack(spacing: 0) {
@@ -90,22 +59,6 @@ struct TradeView: View {
                         itemNameFilterRow
                         categoryRarityRow
                         ilvlRow
-                    }
-
-                    filterSection("Equipment") {
-                        equipmentRows
-                    }
-
-                    filterSection("Requirements") {
-                        requirementsRows
-                    }
-
-                    filterSection("Mods") {
-                        modsSection
-                    }
-
-                    filterSection("Trade") {
-                        tradeFiltersRow
                     }
 
                     // Results
@@ -193,123 +146,6 @@ struct TradeView: View {
         }
     }
 
-    private var equipmentRows: some View {
-        VStack(spacing: 6) {
-            filterPair("DPS", $dpsMin, $dpsMax)
-            filterPair("pDPS", $pdpsMin, nil)
-            filterPair("eDPS", $edpsMin, nil)
-            filterPair("Armour", $armourMin, nil)
-            filterPair("Evasion", $evasionMin, nil)
-            filterPair("ES", $esMin, nil)
-            filterPair("APS", $apsMin, nil)
-        }
-    }
-
-    private func filterPair(_ label: String, _ minBinding: Binding<String>, _ maxBinding: Binding<String>?) -> some View {
-        HStack(spacing: 6) {
-            Text("\(label):")
-                .font(.caption)
-                .foregroundColor(Theme.textSecondary)
-                .frame(width: 55, alignment: .leading)
-            TextField("Min", text: minBinding)
-                .textFieldStyle(.roundedBorder)
-                .font(.caption)
-                .frame(width: 60)
-            if let maxBinding = maxBinding {
-                Text("–")
-                    .font(.caption)
-                    .foregroundColor(Theme.textMuted)
-                TextField("Max", text: maxBinding)
-                    .textFieldStyle(.roundedBorder)
-                    .font(.caption)
-                    .frame(width: 60)
-            }
-        }
-    }
-
-    private var requirementsRows: some View {
-        VStack(spacing: 6) {
-            filterPair("Str", $strMin, nil)
-            filterPair("Dex", $dexMin, nil)
-            filterPair("Int", $intMin, nil)
-            filterPair("Level", Binding(get: { "" }, set: { _ in }), $lvlMax)
-        }
-    }
-
-    private var modsSection: some View {
-        VStack(spacing: 6) {
-            if statFilters.isEmpty {
-                Text("Add mod filters to narrow results")
-                    .font(.caption)
-                    .foregroundColor(Theme.textMuted)
-            }
-            ForEach($statFilters) { $filter in
-                HStack(spacing: 4) {
-                    TextField("Mod", text: $filter.text)
-                        .textFieldStyle(.roundedBorder)
-                        .font(.caption)
-                        .frame(width: 120)
-                    TextField("Min", text: $filter.min)
-                        .textFieldStyle(.roundedBorder)
-                        .font(.caption)
-                        .frame(width: 50)
-                    TextField("Max", text: $filter.max)
-                        .textFieldStyle(.roundedBorder)
-                        .font(.caption)
-                        .frame(width: 50)
-                    Button(action: {
-                        statFilters.removeAll { $0.id == filter.id }
-                    }) {
-                        Image(systemName: "xmark.circle.fill")
-                            .font(.caption)
-                            .foregroundColor(Theme.corrupted)
-                    }
-                    .buttonStyle(.plain)
-                }
-            }
-            Button(action: {
-                statFilters.append(StatFilterRow(text: "", min: "", max: ""))
-            }) {
-                Label("Add Mod", systemImage: "plus.circle")
-                    .font(.caption)
-            }
-            .buttonStyle(.plain)
-            .foregroundColor(Theme.accent)
-        }
-    }
-
-    private var tradeFiltersRow: some View {
-        VStack(spacing: 8) {
-            HStack {
-                Text("Price max:")
-                    .font(.caption)
-                    .foregroundColor(Theme.textSecondary)
-                TextField("0", text: $priceMax)
-                    .textFieldStyle(.roundedBorder)
-                    .font(.caption)
-                    .frame(width: 70)
-                Picker("", selection: $selectedCurrency) {
-                    ForEach(currencies, id: \.self) { c in
-                        Text(c.capitalized).tag(c)
-                    }
-                }
-                .labelsHidden()
-                .frame(width: 90)
-            }
-            HStack {
-                Text("Listed:")
-                    .font(.caption)
-                    .foregroundColor(Theme.textSecondary)
-                Picker("", selection: $selectedListed) {
-                    ForEach(0..<listingTimes.count, id: \.self) { i in
-                        Text(listingTimes[i]).tag(listingTimeKeys[i])
-                    }
-                }
-                .labelsHidden()
-            }
-        }
-    }
-
     // MARK: - Results
 
     private var resultsList: some View {
@@ -361,14 +197,63 @@ struct TradeView: View {
     // MARK: - Search action
 
     private func executeSearch() {
+        guard let client = tradeClient else {
+            errorMessage = "Trade client unavailable"
+            return
+        }
         isLoading = true
         errorMessage = nil
         results = []
 
-        // Build query (simplified for now — real trade client wired later)
-        DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) {
-            isLoading = false
-            errorMessage = "Trade search will be wired to the live API in the next phase"
+        let league = selectedLeague.isEmpty ? "Standard" : selectedLeague
+
+        var typeFilter = TradeQuery.TypeFilterValues(category: nil, rarity: nil, ilvl: nil, quality: nil)
+        if selectedRarity != "any" {
+            typeFilter.rarity = TradeQuery.OptionFilter(option: selectedRarity)
+        }
+        let ilvlRange = TradeQuery.RangeFilter(
+            min: Double(ilvlMin).flatMap { $0 > 0 ? $0 : nil },
+            max: Double(ilvlMax).flatMap { $0 > 0 ? $0 : nil }
+        )
+        if ilvlRange.min != nil || ilvlRange.max != nil {
+            typeFilter.ilvl = ilvlRange
+        }
+
+        let filters = TradeQuery.TradeFilters(
+            type_filters: TradeQuery.TypeFilters(filters: typeFilter)
+        )
+        var body = TradeQuery.QueryBody(status: TradeQuery.emptyStatus(), filters: filters)
+        if !itemName.isEmpty {
+            body.name = itemName
+        }
+        let query = TradeQuery(query: body, sort: TradeQuery.defaultSort())
+
+        Task {
+            do {
+                let searchResult = try await client.search(league: league, query: query)
+                guard !searchResult.result.isEmpty else {
+                    await MainActor.run {
+                        isLoading = false
+                        errorMessage = "No results found"
+                    }
+                    return
+                }
+                let fetchIDs = Array(searchResult.result.prefix(20))
+                var listings: [FetchedListing] = []
+                for start in stride(from: 0, to: fetchIDs.count, by: 10) {
+                    let batch = Array(fetchIDs[start..<min(start + 10, fetchIDs.count)])
+                    listings.append(contentsOf: try await client.fetch(ids: batch, searchId: searchResult.id))
+                }
+                await MainActor.run {
+                    results = listings
+                    isLoading = false
+                }
+            } catch {
+                await MainActor.run {
+                    isLoading = false
+                    errorMessage = error.localizedDescription
+                }
+            }
         }
     }
 
@@ -383,11 +268,4 @@ struct TradeView: View {
         default: Theme.textPrimary
         }
     }
-}
-
-struct StatFilterRow: Identifiable {
-    var id = UUID()
-    var text: String
-    var min: String
-    var max: String
 }

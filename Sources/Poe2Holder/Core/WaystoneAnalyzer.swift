@@ -305,7 +305,6 @@ enum WaystoneAnalyzer {
         // Build regex search string for stash
         let regexParts = allMods.map { mod -> String in
             let clean = NSRegularExpression.escapedPattern(for: mod.text)
-                .replacingOccurrences(of: "\\+", with: "\\\\+")
             return "\"\(clean)\""
         }
         let regexSearch = regexParts.isEmpty ? "" : regexParts.joined(separator: " ")

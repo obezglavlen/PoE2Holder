@@ -102,7 +102,12 @@ actor CacheStore {
     }
 
     func sizeBytes() -> Int {
-        memoryCache.values.reduce(0) { $0 + $1.size }
+        let memSize = memoryCache.values.reduce(0) { $0 + $1.size }
+        guard let files = try? FileManager.default.contentsOfDirectory(at: cacheDir, includingPropertiesForKeys: [.fileSizeKey]) else {
+            return memSize
+        }
+        let diskSize = files.compactMap { try? $0.resourceValues(forKeys: [.fileSizeKey]).fileSize }.reduce(0, +)
+        return memSize + diskSize
     }
 
     // MARK: - Private

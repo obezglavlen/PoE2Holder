@@ -1,4 +1,5 @@
 import Foundation
+import SwiftUI
 
 // MARK: - Trade API Models
 
@@ -10,6 +11,16 @@ struct TradeSearchResult: Decodable {
 
 struct TradeFetchResult: Decodable {
     let result: [FetchedListing]
+
+    init(from decoder: Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        // Sold/unavailable listings come back as `null`; drop them instead of failing the whole batch.
+        result = try container.decodeIfPresent([FetchedListing?].self, forKey: .result)?.compactMap { $0 } ?? []
+    }
+
+    enum CodingKeys: String, CodingKey {
+        case result
+    }
 }
 
 struct FetchedListing: Decodable {
@@ -188,22 +199,6 @@ extension ListingAccount {
     }
 }
 
-/// Fallback DTOs used when the strict `TradeFetchResult` decode fails: everything is optional.
-private struct LenientFetchResult: Decodable {
-    let result: [LenientListing]?
-}
-
-private struct LenientListing: Decodable {
-    let id: String?
-    let item: FetchedItem?
-    let listing: ListingInfo?
-
-    var fetched: FetchedListing? {
-        guard let id else { return nil }
-        return FetchedListing(id: id, item: item ?? FetchedItem(), listing: listing ?? ListingInfo())
-    }
-}
-
 struct LeagueData: Decodable {
     let result: [LeagueInfo]
 }
@@ -325,13 +320,8 @@ actor TradeClient {
         Logger.log("Trade fetch: \(url)")
 
         let data = try await request(method: "GET", url: url, body: nil, cacheKey: nil)
-        do {
-            return try JSONDecoder().decode(TradeFetchResult.self, from: data).result
-        } catch {
-            Logger.log("Fetch decode failed; raw: \(String(data: data.prefix(500), encoding: .utf8) ?? "?")")
-            let lenient = try JSONDecoder().decode(LenientFetchResult.self, from: data)
-            return (lenient.result ?? []).compactMap(\.fetched)
-        }
+        let result = try JSONDecoder().decode(TradeFetchResult.self, from: data)
+        return result.result
     }
 
     /// Get available leagues
@@ -382,8 +372,8 @@ actor TradeClient {
     // MARK: - Private
 
     private func request(method: String, url: String, body: Data?, cacheKey: String?) async throws -> Data {
-        // Coalesce identical in-flight requests
-        let requestKey = method + url
+        // Coalesce identical in-flight requests; include the body so overlapping POST searches never share a response.
+        let requestKey = method + url + (body.map { String(decoding: $0, as: UTF8.self) } ?? "")
         if let existing = inFlightRequests[requestKey] {
             return try await existing.value
         }
@@ -643,5 +633,18 @@ extension FetchedListing {
             ? String(format: "%.0f", amount)
             : String(format: "%.1f", amount)
         return "\(fmt) \(currency)"
+    }
+}
+
+// MARK: - Environment
+
+private struct TradeClientKey: EnvironmentKey {
+    static let defaultValue: TradeClient? = nil
+}
+
+extension EnvironmentValues {
+    var tradeClient: TradeClient? {
+        get { self[TradeClientKey.self] }
+        set { self[TradeClientKey.self] = newValue }
     }
 }

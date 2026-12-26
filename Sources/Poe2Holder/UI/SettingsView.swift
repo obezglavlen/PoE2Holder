@@ -341,6 +341,7 @@ struct HotkeyEditor: View {
 // MARK: - Cache
 
 struct CacheSettingsView: View {
+    @Environment(AppModel.self) private var appModel
     @State private var cacheSize = "—"
     @State private var showClearConfirmation = false
 
@@ -388,9 +389,10 @@ struct CacheSettingsView: View {
         .confirmationDialog("Clear Cache?", isPresented: $showClearConfirmation) {
             Button("Clear All", role: .destructive) {
                 Task { @MainActor in
-                    let cache = CacheStore()
-                    await cache.clearAll()
-                    cacheSize = "0 MB"
+                    if let cache = appModel.cacheStore {
+                            await cache.clearAll()
+                        }
+                        cacheSize = "0 MB"
                 }
             }
             Button("Cancel", role: .cancel) {}
@@ -402,13 +404,15 @@ struct CacheSettingsView: View {
 
     private func refreshSize() {
         Task { @MainActor in
-            let byteCount = await CacheStore().sizeBytes()
-            if byteCount > 1_048_576 {
-                cacheSize = String(format: "%.1f MB", Double(byteCount) / 1_048_576.0)
-            } else if byteCount > 1_024 {
-                cacheSize = String(format: "%.1f KB", Double(byteCount) / 1_024.0)
-            } else {
-                cacheSize = "\(byteCount) B"
+            if let cache = appModel.cacheStore {
+                let byteCount = await cache.sizeBytes()
+                if byteCount > 1_048_576 {
+                    cacheSize = String(format: "%.1f MB", Double(byteCount) / 1_048_576.0)
+                } else if byteCount > 1_024 {
+                    cacheSize = String(format: "%.1f KB", Double(byteCount) / 1_024.0)
+                } else {
+                    cacheSize = "\(byteCount) B"
+                }
             }
         }
     }

@@ -194,7 +194,7 @@ actor PriceEstimator {
     func estimateWithMods(
         from item: ParsedItem,
         league: String,
-        selectedModIndices: Set<Int>?,
+        selectedModIndices: Set<Int>? = nil,
         baseStats: BaseStatFilters = BaseStatFilters()
     ) async throws -> PriceSummary {
         switch item.rarity {
@@ -223,7 +223,6 @@ actor PriceEstimator {
         var name: String?
         var filters: TradeQuery.TradeFilters?
 
-        // For exact matches, set name and type
         if item.rarity == .unique {
             name = item.name
             filters = TradeQuery.TradeFilters(
@@ -235,6 +234,18 @@ actor PriceEstimator {
                         quality: nil
                     )
                 )
+            )
+        } else if item.rarity == .gem {
+            name = item.name
+            var miscValues = TradeQuery.MiscFilterValues()
+            if let gemLevel = item.gemLevel {
+                miscValues.gem_level = TradeQuery.RangeFilter(min: Double(gemLevel), max: Double(gemLevel))
+            }
+            if item.corrupted {
+                miscValues.corrupted = TradeQuery.OptionFilter(option: "true")
+            }
+            filters = TradeQuery.TradeFilters(
+                misc_filters: TradeQuery.MiscFilters(filters: miscValues)
             )
         }
 
@@ -317,64 +328,91 @@ actor PriceEstimator {
             )
         }
         let allStatFilters = conversion.pseudoFilters + explicitStatFilters
-        guard !allStatFilters.isEmpty else {
+        let activeCount = allStatFilters.filter { !$0.disabled }.count
+        let enabledFilters = allStatFilters.filter { !$0.disabled }
+        guard !enabledFilters.isEmpty else {
             throw PriceError.notEnoughMods
         }
 
         let statGroup = TradeQuery.StatFilterGroup(
             type: "and",
-            filters: allStatFilters.filter { !$0.disabled },
+            filters: enabledFilters,
             value: nil
         )
 
         let category = categoryForItemClass(item.itemClass)
         let equipmentFilters = equipmentFilters(for: baseStats)
+        // Waystones rely on the map.waystone category plus map_tier; the API rejects item type strings.
+        // Magic names don't match the type line, so rely on category + rarity (base type when the class has no category).
+        let searchType: String?
+        let searchRarity: TradeQuery.OptionFilter?
+        let mapFilters: TradeQuery.MapFilters?
+        switch item.rarity {
+        case .waystone:
+            searchType = nil  // category "map.waystone" is already set, type isn't needed
+            searchRarity = nil
+            mapFilters = item.waystoneTier.map { tier in
+                TradeQuery.MapFilters(filters: TradeQuery.MapFilterValues(
+                    map_tier: TradeQuery.RangeFilter(min: Double(tier), max: Double(tier)),
+                    map_packsize: nil,
+                    map_iir: nil,
+                    map_bonus: nil,
+                    map_magic_monsters: nil,
+                    map_rare_monsters: nil,
+                    map_revives: nil
+                ))
+            }
+        case .magic:
+            searchType = category == nil ? item.baseType : nil
+            searchRarity = TradeQuery.OptionFilter(option: "magic")
+            mapFilters = nil
+        default:
+            searchType = item.baseType
+            searchRarity = TradeQuery.OptionFilter(option: "rare")
+            mapFilters = nil
+        }
         let typeFilters = TradeQuery.TradeFilters(
             type_filters: TradeQuery.TypeFilters(
                 filters: TradeQuery.TypeFilterValues(
                     category: category.map { TradeQuery.OptionFilter(option: $0) },
-                    rarity: nil,
+                    rarity: searchRarity,
                     ilvl: item.itemLevel.map { ilvl in
                         TradeQuery.RangeFilter(min: Double(max(0, ilvl - 5)), max: Double(ilvl + 5))
                     },
                     quality: nil
                 )
             ),
-            equipment_filters: equipmentFilters
+            equipment_filters: equipmentFilters,
+            map_filters: mapFilters
         )
 
         var query = TradeQuery(
             query: TradeQuery.QueryBody(
                 status: TradeQuery.StatusFilter(option: "any"),
-                type: item.baseType,
+                type: searchType,
                 stats: [statGroup],
                 filters: typeFilters
             ),
             sort: TradeQuery.defaultSort()
         )
 
-        Logger.log("Mod search: \(item.name) league=\(league) type=\(item.baseType) category=\(category ?? "nil") filters=\(statGroup.filters.map(\.id)) pseudo=\(conversion.pseudoIDs)")
+        Logger.log("Mod search: \(item.name) league=\(league) type=\(searchType ?? "nil") rarity=\(item.rarity.rawValue) category=\(category ?? "nil") filters=\(statGroup.filters.map(\.id)) pseudo=\(conversion.pseudoIDs)")
 
         // First attempt: AND all mods
         var results = try await searchAndFetch(query: query, league: league)
         var mode: PriceSummary.QueryMode = .similar
 
-        let activeCount = allStatFilters.filter { !$0.disabled }.count
         if results.total < minResultsForSummary && activeCount > 3 {
             // Relaxed: use "count" mode — at least N-2 mods
             let relaxedGroup = TradeQuery.StatFilterGroup(
                 type: "count",
-                filters: allStatFilters.map { fc in
-                    var disabled = fc
-                    disabled.disabled = false
-                    return disabled
-                },
+                filters: allStatFilters,
                 value: TradeQuery.StatCountValue(min: max(1, activeCount - 2))
             )
             query = TradeQuery(
                 query: TradeQuery.QueryBody(
                     status: TradeQuery.StatusFilter(option: "any"),
-                    type: item.baseType,
+                    type: searchType,
                     stats: [relaxedGroup],
                     filters: typeFilters
                 ),
@@ -496,25 +534,32 @@ actor PriceEstimator {
             }
         }
 
+        // Fetch the exchange snapshot once for the whole batch; on failure skip conversions instead of retrying per listing.
+        let rates: [String: Double]?
+        if listings.isEmpty {
+            rates = nil
+        } else {
+            rates = await scoutClient.fetchSnapshot(league: league)
+            if rates == nil {
+                Logger.log("Poe2Scout snapshot unavailable for \(league); skipping currency conversions")
+            }
+        }
+
         // Price each listing
         var priced: [PricedResult] = []
         for listing in listings {
             let price = listing.listing.price
             let chaosVal: Double?
-            let divineVal: Double?
-
-            if let amount = price?.amount, let currency = price?.currency {
-                chaosVal = await scoutClient.chaosEquivalent(amount: amount, currency: currency, league: league)
-                divineVal = await scoutClient.divineEquivalent(amount: amount, currency: currency, league: league)
+            if let rates, let amount = price?.amount, let currency = price?.currency {
+                chaosVal = scoutClient.convertChaos(amount: amount, currency: currency, using: rates)
             } else {
                 chaosVal = nil
-                divineVal = nil
             }
 
             priced.append(PricedResult(
                 listing: listing,
                 chaosValue: chaosVal,
-                divineValue: divineVal,
+                divineValue: nil,
                 whisper: listing.listing.whisper
             ))
         }

@@ -23,6 +23,7 @@ final class AppModel {
 
     /// Called after a hotkey changes in Settings so the AppDelegate can re-register.
     @ObservationIgnored var onHotkeysChanged: (() -> Void)?
+    @ObservationIgnored var cacheStore: CacheStore?
 
     enum Tab: String, CaseIterable {
         case priceCheck = "Price Check"

@@ -18,6 +18,7 @@ struct Poe2HolderApp: App {
             }
             .environment(appModel)
             .environment(\.priceEstimator, appDelegate.priceEstimator)
+            .environment(\.tradeClient, appDelegate.tradeClient)
             .task {
                 let store = DataStore.shared
                 if store.isSetupComplete {
@@ -31,6 +32,7 @@ struct Poe2HolderApp: App {
                 appModel.repasteHotkey = store.repasteHotkey
 
                 appDelegate.appModel = appModel
+                appModel.cacheStore = appDelegate.cache
                 let delegate = appDelegate
                 appModel.onHotkeysChanged = { [weak delegate] in
                     delegate?.registerHotkeys()
@@ -62,6 +64,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
     private let hotkeyManager = HotkeyManager()
     private var floatingPanelManager: FloatingPanelManager?
+    private var searchGeneration = 0
 
     override init() {
         let cache = CacheStore()
@@ -213,19 +216,21 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             return .failure("Could not read the clipboard before auto-copy. Try again.")
         }
 
-        var changed = false
-        for _ in 0..<44 { // ~2.2s
-            if NSPasteboard.general.changeCount != before {
-                changed = true
-                break
+        if !outcome.didChange {
+            var changed = false
+            for _ in 0..<44 { // ~2.2s
+                if NSPasteboard.general.changeCount != before {
+                    changed = true
+                    break
+                }
+                try? await Task.sleep(nanoseconds: 50_000_000)
             }
-            try? await Task.sleep(nanoseconds: 50_000_000)
-        }
 
-        if !changed {
-            let after = NSPasteboard.general.changeCount
-            Logger.log("\(context): auto-copy did not change clipboard (before=\(before), after=\(after), target=\(outcome.targetName ?? "unknown"))")
-            return .failure("Auto-copy did not reach the game. Grant Accessibility permission and keep the game focused, then try again — or copy the item manually and press Paste.")
+            if !changed {
+                let after = NSPasteboard.general.changeCount
+                Logger.log("\(context): auto-copy did not change clipboard (before=\(before), after=\(after), target=\(outcome.targetName ?? "unknown"))")
+                return .failure("Auto-copy did not reach the game. Grant Accessibility permission and keep the game focused, then try again — or copy the item manually and press Paste.")
+            }
         }
 
         // The pasteboard can change before the item text is fully written; retry the parse briefly.
@@ -285,6 +290,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
     /// Open the floating panel for the clipboard item without searching.
     private func openPanelForClipboard() async {
+        searchGeneration += 1
         guard ensureAccessibilityOrShowGuide() else { return }
         let outcome = await AutoCopy.sendAdvancedCopy()
         guard outcome.trusted else {
@@ -314,6 +320,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     ) {
         let selection = selectedModIndices.map { $0.sorted().description } ?? "all"
         Logger.log("Search query: \(item.name) league=\(league) mods=\(selection) baseStats=\(baseStats.cacheDescriptor)")
+        searchGeneration += 1
+        let generation = searchGeneration
         Task {
             do {
                 let summary = try await priceEstimator.estimateWithMods(
@@ -324,9 +332,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                 )
                 let median = summary.medianPrice.map { String(format: "%.1f", $0) } ?? "n/a"
                 Logger.log("Search results: \(summary.totalListings) listings, median=\(median)")
+                guard generation == searchGeneration, manager.currentItem == item else { return }
                 manager.update(summary: summary)
             } catch {
                 Logger.log("Search failed: \(error.localizedDescription)")
+                guard generation == searchGeneration, manager.currentItem == item else { return }
                 manager.showError(error.localizedDescription)
             }
         }

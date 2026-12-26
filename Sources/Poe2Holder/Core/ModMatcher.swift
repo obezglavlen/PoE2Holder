@@ -45,11 +45,12 @@ actor ModMatcher {
         let numericTemplate = replaceNumbersWithHash(searchText)
         var numericFallback: StatEntry?
         for stat in stats where replaceNumbersWithHash(stat.text.lowercased()) == numericTemplate {
-            // For explicit mods prefer stats tagged explicit when present.
-            if type != .explicit || stat.type == nil || stat.type == "explicit" {
+            if stat.type == type.rawValue {
                 return MatchResult(statID: stat.id, confidence: 0.95, text: stat.text)
             }
-            if numericFallback == nil { numericFallback = stat }
+            if numericFallback == nil && (stat.type == nil || stat.type == "explicit") {
+                numericFallback = stat
+            }
         }
         if let n = numericFallback { return MatchResult(statID: n.id, confidence: 0.95, text: n.text) }
 
@@ -175,22 +176,22 @@ actor ModMatcher {
             score *= 0.2
         }
 
-        // For explicit mods prefer stats tagged explicit when present.
-        if type == .explicit {
-            if statType == "explicit" {
-                score += 0.05
-            } else if statType != nil {
-                score -= 0.05
-            }
+        if statType == type.rawValue {
+            score += 0.05
+        } else if statType == nil && type == .explicit {
+            // keep score as-is
+        } else if statType != nil {
+            score -= 0.05
         }
 
         return min(max(score, 0), 1.0)
     }
 
+    private static let numberRegex = try? NSRegularExpression(pattern: #"\d+(?:\.\d+)?"#, options: [])
+
     private func replaceNumbersWithHash(_ text: String) -> String {
-        let pattern = try? NSRegularExpression(pattern: #"\d+(?:\.\d+)?"#, options: [])
         let range = NSRange(text.startIndex..<text.endIndex, in: text)
-        return pattern?.stringByReplacingMatches(in: text, options: [], range: range, withTemplate: "#") ?? text
+        return Self.numberRegex?.stringByReplacingMatches(in: text, options: [], range: range, withTemplate: "#") ?? text
     }
 }
 

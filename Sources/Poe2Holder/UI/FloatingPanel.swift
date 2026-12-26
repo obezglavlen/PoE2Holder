@@ -28,6 +28,8 @@ final class FloatingPanelController<Content: View>: NSObject, NSWindowDelegate {
             panel?.standardWindowButton(.zoomButton)?.isHidden = true
             panel?.isReleasedWhenClosed = false
             panel?.delegate = self
+            panel?.hidesOnDeactivate = false
+            panel?.becomesKeyOnlyIfNeeded = true
             panel?.backgroundColor = NSColor(red: 0.05, green: 0.05, blue: 0.06, alpha: 0.95)
 
             // Center on screen

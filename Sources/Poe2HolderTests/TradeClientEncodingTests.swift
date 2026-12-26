@@ -17,4 +17,45 @@ final class TradeClientEncodingTests: XCTestCase {
     func testEncodePathComponentEscapesSpaces() {
         XCTAssertEqual(TradeClient.encodePathComponent("Conquerors of Wraeclast"), "Conquerors%20of%20Wraeclast")
     }
+
+    func testFetchResultSkipsNullListings() throws {
+        let json = """
+        {
+          "result": [
+            null,
+            {
+              "id": "abc123",
+              "item": {"name": "Test Item", "typeLine": "Quarterstaff"},
+              "listing": {"price": {"amount": 5, "currency": "chaos"}, "whisper": "hi"}
+            },
+            null
+          ]
+        }
+        """
+        let decoded = try JSONDecoder().decode(TradeFetchResult.self, from: Data(json.utf8))
+
+        XCTAssertEqual(decoded.result.count, 1)
+        XCTAssertEqual(decoded.result.first?.id, "abc123")
+        XCTAssertEqual(decoded.result.first?.listing.price?.currency, "chaos")
+    }
+
+    func testSnapshotPairDerivationMath() {
+        let refs = [
+            Poe2ScoutReferenceCurrency(apiId: "exalted", relativePrice: 1.0),
+            Poe2ScoutReferenceCurrency(apiId: "chaos", relativePrice: 3.0),
+            Poe2ScoutReferenceCurrency(apiId: "divine", relativePrice: 30.0),
+        ]
+        let pairs = Poe2ScoutClient.buildSnapshotPairs(from: refs)
+
+        XCTAssertEqual(pairs["divine->chaos"] ?? 0, 10.0, accuracy: 0.01)  // 30/3 = 10
+        XCTAssertEqual(pairs["chaos->divine"] ?? 0, 0.1, accuracy: 0.01)   // 3/30 = 0.1
+        XCTAssertEqual(pairs["exalted->chaos"] ?? 0, 1.0 / 3.0, accuracy: 0.01)
+        XCTAssertEqual(pairs["chaos->exalted"] ?? 0, 3.0, accuracy: 0.01)
+        XCTAssertEqual(pairs["divine->exalted"] ?? 0, 30.0, accuracy: 0.01)
+        XCTAssertEqual(pairs["exalted->divine"] ?? 0, 1.0 / 30.0, accuracy: 0.01)
+
+        // No self-pairs
+        XCTAssertNil(pairs["divine->divine"])
+        XCTAssertNil(pairs["chaos->chaos"])
+    }
 }

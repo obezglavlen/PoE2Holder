@@ -225,14 +225,12 @@ struct OnboardingView: View {
         }
 
         appModel.gamePath = result.gamePath
+        appModel.logPath = result.logPath
         appModel.isSetupComplete = true
 
         // Persist to DataStore
         let store = DataStore.shared
         store.saveGameDiscovery(result)
-
-        // Dismiss onboarding
-        NSApplication.shared.keyWindow?.close()
     }
 
     private func scanForGames() {

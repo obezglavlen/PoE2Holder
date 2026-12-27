@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-validate-game-path"
+description = "Enables the validate_game_path command without any pre-configured scope."
+commands.allow = ["validate_game_path"]
+
+[[permission]]
+identifier = "deny-validate-game-path"
+description = "Denies the validate_game_path command without any pre-configured scope."
+commands.deny = ["validate_game_path"]

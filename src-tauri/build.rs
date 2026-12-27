@@ -1,0 +1,56 @@
+// App command ACL manifest: generates `allow-<command>` / `deny-<command>` permissions so
+// `capabilities/default.json` can allow-list exactly the frozen IPC commands.
+const COMMANDS: &[&str] = &[
+    "app_state",
+    "set_league",
+    "set_auto_copy",
+    "check_accessibility",
+    "open_accessibility_settings",
+    "open_external",
+    "read_clipboard_text",
+    "copy_to_clipboard",
+    "pick_folder",
+    "rescan_games",
+    "validate_game_path",
+    "save_game_discovery",
+    "complete_onboarding",
+    "clear_game_path",
+    "has_poesessid",
+    "save_poesessid",
+    "clear_poesessid",
+    "set_hotkey",
+    "cache_size_bytes",
+    "clear_cache",
+    "read_log",
+    "clear_log",
+    "price_check",
+    "open_trade_url",
+    "scout_currencies",
+    "scout_items",
+    "scout_price_history",
+    "set_history_currency",
+    "trade_metadata",
+    "trade_search",
+    "trade_fetch",
+    "listing_trade_url",
+    "live_search_list",
+    "live_search_add_trade",
+    "live_search_add_item",
+    "live_search_update",
+    "live_search_remove",
+    "live_search_clear",
+    "live_search_restart",
+    "live_search_import_config",
+    "live_search_listing_trade_url",
+    "craft_recipes",
+    "craft_cost",
+    "panel_paste",
+    "panel_hide",
+    "panel_current",
+];
+
+fn main() {
+    let attributes = tauri_build::Attributes::new()
+        .app_manifest(tauri_build::AppManifest::new().commands(COMMANDS));
+    tauri_build::try_build(attributes).expect("failed to run tauri-build");
+}

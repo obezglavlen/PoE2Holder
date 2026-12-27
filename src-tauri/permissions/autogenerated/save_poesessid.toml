@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-save-poesessid"
+description = "Enables the save_poesessid command without any pre-configured scope."
+commands.allow = ["save_poesessid"]
+
+[[permission]]
+identifier = "deny-save-poesessid"
+description = "Denies the save_poesessid command without any pre-configured scope."
+commands.deny = ["save_poesessid"]

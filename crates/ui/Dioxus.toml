@@ -1,0 +1,6 @@
+[application]
+name = "poe2holder-ui"
+out_dir = "dist"
+
+[web.app]
+title = "PoE2 Holder"

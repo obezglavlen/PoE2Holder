@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-trade-search"
+description = "Enables the trade_search command without any pre-configured scope."
+commands.allow = ["trade_search"]
+
+[[permission]]
+identifier = "deny-trade-search"
+description = "Denies the trade_search command without any pre-configured scope."
+commands.deny = ["trade_search"]

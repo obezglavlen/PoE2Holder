@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-live-search-remove"
+description = "Enables the live_search_remove command without any pre-configured scope."
+commands.allow = ["live_search_remove"]
+
+[[permission]]
+identifier = "deny-live-search-remove"
+description = "Denies the live_search_remove command without any pre-configured scope."
+commands.deny = ["live_search_remove"]

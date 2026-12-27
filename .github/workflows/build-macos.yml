@@ -1,0 +1,63 @@
+name: Build macOS app
+
+on:
+  workflow_dispatch:
+  pull_request:
+  push:
+    branches: [main, rust]
+    tags: ["v*"]
+
+jobs:
+  build-macos:
+    runs-on: macos-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - target: aarch64-apple-darwin
+            arch: arm64
+          - target: x86_64-apple-darwin
+            arch: x86_64
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install Rust toolchain
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: wasm32-unknown-unknown, ${{ matrix.target }}
+
+      - name: Cache cargo
+        uses: Swatinem/rust-cache@v2
+        with:
+          key: ${{ matrix.target }}
+
+      - name: Install dioxus-cli
+        run: cargo install dioxus-cli --locked --version 0.7.10
+
+      - name: Install tauri-cli
+        run: cargo install tauri-cli --locked
+
+      - name: Build app
+        run: |
+          # beforeBuildCommand in src-tauri/tauri.conf.json also runs xtask; run it here first
+          # so frontend build failures surface in their own step.
+          cargo run --release -p xtask
+          cargo tauri build --target ${{ matrix.target }} --bundles app
+
+      - name: Build dmg into dist
+        run: |
+          VERSION=$(python3 -c "import json; print(json.load(open('src-tauri/tauri.conf.json'))['version'])")
+          mkdir -p dist
+          APP="target/${{ matrix.target }}/release/bundle/macos/PoE2 Holder.app"
+          # hdiutil directly: Tauri's dmg bundler drives Finder via AppleScript, which can time
+          # out on headless runners.
+          hdiutil create -volname "PoE2 Holder" -srcfolder "$APP" -ov -format UDZO \
+            "dist/PoE2 Holder_${VERSION}_${{ matrix.arch }}.dmg"
+          ls -la dist
+
+      - name: Upload dmg
+        uses: actions/upload-artifact@v4
+        with:
+          name: poe2holder-macos-${{ matrix.arch }}
+          path: dist/*.dmg
+          if-no-files-found: error

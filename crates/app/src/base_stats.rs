@@ -1,0 +1,385 @@
+//! Base stat filter rows and API ranges (port of `BaseStatFilter` from
+//! `UI/ItemComponents.swift`, `BaseStatFilters` from `Services/PriceEstimator.swift`,
+//! and the row helpers from `Services/LiveSearchStore.swift`).
+//!
+//! Kept in the app crate so `PriceEstimator` can depend on them without depending on the UI.
+
+use poe2holder_core::ParsedItem;
+use serde::{Deserialize, Serialize};
+
+use crate::trade::swift_double_string;
+use crate::trade_query::RangeFilter;
+use crate::trade_tab_query::parse_number;
+
+/// One editable base-stat threshold row (min/max as typed by the user).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct BaseStatFilter {
+    pub min: String,
+    pub max: String,
+    pub enabled: bool,
+}
+
+impl Default for BaseStatFilter {
+    fn default() -> Self {
+        Self {
+            min: String::new(),
+            max: String::new(),
+            enabled: true,
+        }
+    }
+}
+
+impl BaseStatFilter {
+    /// Fixed row order, matching the trade API keys in `BaseStatFilters`.
+    pub const LABELS: [&'static str; 6] = ["DPS", "pDPS", "eDPS", "Armour", "Evasion", "Energy Shield"];
+
+    pub fn range(&self) -> Option<RangeFilter> {
+        if !self.enabled {
+            return None;
+        }
+        let lo = if self.min.is_empty() {
+            None
+        } else {
+            parse_number(&self.min)
+        };
+        let hi = if self.max.is_empty() {
+            None
+        } else {
+            parse_number(&self.max)
+        };
+        if lo.is_none() && hi.is_none() {
+            return None;
+        }
+        Some(RangeFilter { min: lo, max: hi })
+    }
+
+    /// Pre-fill the 6 rows from the parsed item's derived stats (-10% / +10%), leaving missing stats blank.
+    pub fn hydrated(from: Option<&ParsedItem>) -> Vec<BaseStatFilter> {
+        let stat = |value: Option<i32>| value.map(|v| v as f64);
+        let values: [Option<f64>; 6] = [
+            from.and_then(|i| i.dps),
+            from.and_then(|i| i.physical_dps),
+            from.and_then(|i| i.elemental_dps),
+            stat(from.and_then(|i| i.armour)),
+            stat(from.and_then(|i| i.evasion)),
+            stat(from.and_then(|i| i.energy_shield)),
+        ];
+        Self::LABELS
+            .iter()
+            .enumerate()
+            .map(|(index, _)| match values[index] {
+                None => BaseStatFilter::default(),
+                Some(value) => BaseStatFilter {
+                    min: ((value * 0.9).floor() as i64).to_string(),
+                    max: ((value * 1.1).ceil() as i64).to_string(),
+                    enabled: true,
+                },
+            })
+            .collect()
+    }
+}
+
+/// User-supplied equipment stat ranges for mod-based searches, keyed like the trade API.
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+pub struct BaseStatFilters {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub dps: Option<RangeFilter>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub pdps: Option<RangeFilter>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub edps: Option<RangeFilter>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub ar: Option<RangeFilter>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub ev: Option<RangeFilter>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub es: Option<RangeFilter>,
+}
+
+impl BaseStatFilters {
+    pub fn is_empty(&self) -> bool {
+        self.dps.is_none()
+            && self.pdps.is_none()
+            && self.edps.is_none()
+            && self.ar.is_none()
+            && self.ev.is_none()
+            && self.es.is_none()
+    }
+
+    /// Stable string for the summary cache key.
+    pub fn cache_descriptor(&self) -> String {
+        fn f(r: &Option<RangeFilter>) -> String {
+            match r {
+                None => "-".to_string(),
+                Some(r) => format!(
+                    "{}-{}",
+                    r.min.map(swift_double_string).unwrap_or_default(),
+                    r.max.map(swift_double_string).unwrap_or_default()
+                ),
+            }
+        }
+        [
+            f(&self.dps),
+            f(&self.pdps),
+            f(&self.edps),
+            f(&self.ar),
+            f(&self.ev),
+            f(&self.es),
+        ]
+        .join(",")
+    }
+
+    /// Maps the 6 editable rows (DPS, pDPS, eDPS, Armour, Evasion, Energy Shield) to API filters.
+    pub fn from_filters(filters: &[BaseStatFilter]) -> Self {
+        let range = |index: usize| filters.get(index).and_then(|filter| filter.range());
+        Self {
+            dps: range(0),
+            pdps: range(1),
+            edps: range(2),
+            ar: range(3),
+            ev: range(4),
+            es: range(5),
+        }
+    }
+}
+
+// MARK: - Editor row helpers
+
+/// Swift `String(value)` for a Double (compact whole numbers, otherwise the plain description).
+pub fn compact_number(value: f64) -> String {
+    if !value.is_finite() || value != value.round() || value.abs() >= 1e15 {
+        return swift_double_string(value);
+    }
+    format!("{}", value as i64)
+}
+
+/// Indices into `BaseStatFilter::LABELS` for the base stats that exist on this item.
+pub fn relevant_base_stat_indices(item: Option<&ParsedItem>) -> Vec<usize> {
+    let Some(item) = item else {
+        return Vec::new();
+    };
+    let mut indices: Vec<usize> = Vec::new();
+    // Weapons: DPS, pDPS, eDPS
+    if item.dps.is_some()
+        || item.physical_dps.is_some()
+        || item.elemental_dps.is_some()
+        || item.attacks_per_second.is_some()
+    {
+        indices.extend([0, 1, 2]);
+    }
+    if item.armour.is_some() {
+        indices.push(3);
+    }
+    if item.evasion.is_some() {
+        indices.push(4);
+    }
+    if item.energy_shield.is_some() {
+        indices.push(5);
+    }
+    indices
+}
+
+/// Maps stored base-stat filters to the 6 editable rows (DPS, pDPS, eDPS, Armour, Evasion, Energy Shield).
+pub fn base_stat_filters_to_rows(filters: &BaseStatFilters) -> Vec<BaseStatFilter> {
+    let ranges = [
+        &filters.dps,
+        &filters.pdps,
+        &filters.edps,
+        &filters.ar,
+        &filters.ev,
+        &filters.es,
+    ];
+    ranges
+        .into_iter()
+        .map(|range| BaseStatFilter {
+            min: range
+                .as_ref()
+                .and_then(|r| r.min)
+                .map(compact_number)
+                .unwrap_or_default(),
+            max: range
+                .as_ref()
+                .and_then(|r| r.max)
+                .map(compact_number)
+                .unwrap_or_default(),
+            enabled: true,
+        })
+        .collect()
+}
+
+pub fn rows_to_base_stat_filters(rows: &[BaseStatFilter]) -> BaseStatFilters {
+    BaseStatFilters::from_filters(rows)
+}
+
+/// Editable rows for an item: stats present on the item plus any row with a stored bound.
+pub fn editable_base_stat_indices(item: &ParsedItem, rows: &[BaseStatFilter]) -> Vec<usize> {
+    let stored: Vec<usize> = (0..rows.len())
+        .filter(|&index| !rows[index].min.is_empty() || !rows[index].max.is_empty())
+        .collect();
+    let mut indices = relevant_base_stat_indices(Some(item));
+    indices.extend(stored);
+    indices.sort_unstable();
+    indices.dedup();
+    indices
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use poe2holder_core::Rarity;
+
+    #[test]
+    fn base_stat_filters_map_from_editor_rows() {
+        let mut rows = BaseStatFilter::hydrated(None);
+        rows[4].min = "400".to_string(); // Evasion, user-edited; max left blank
+        let filters = BaseStatFilters::from_filters(&rows);
+        assert_eq!(filters.ev.as_ref().and_then(|r| r.min), Some(400.0));
+        assert_eq!(filters.ev.as_ref().and_then(|r| r.max), None);
+        assert!(filters.dps.is_none());
+        assert!(!filters.is_empty());
+        assert!(BaseStatFilters::from_filters(&BaseStatFilter::hydrated(None)).is_empty());
+    }
+
+    #[test]
+    fn base_stat_filter_row_conversion_round_trips() {
+        let filters = BaseStatFilters {
+            dps: Some(RangeFilter {
+                min: Some(100.0),
+                max: Some(250.0),
+            }),
+            es: Some(RangeFilter {
+                min: Some(500.0),
+                max: None,
+            }),
+            ..Default::default()
+        };
+        let rows = base_stat_filters_to_rows(&filters);
+        assert_eq!(rows.len(), 6);
+        assert_eq!(
+            rows[0],
+            BaseStatFilter {
+                min: "100".to_string(),
+                max: "250".to_string(),
+                enabled: true,
+            }
+        );
+        assert_eq!(
+            rows[5],
+            BaseStatFilter {
+                min: "500".to_string(),
+                max: String::new(),
+                enabled: true,
+            }
+        );
+        assert_eq!(rows_to_base_stat_filters(&rows), filters);
+    }
+
+    #[test]
+    fn editable_base_stat_indices_union_relevant_and_stored() {
+        let mut weapon = ParsedItem::new(Rarity::Rare, "Bow", "Bow");
+        weapon.dps = Some(300.0);
+        weapon.physical_dps = Some(200.0);
+        weapon.elemental_dps = Some(100.0);
+        let mut rows = BaseStatFilter::hydrated(None);
+        rows[5].min = "500".to_string();
+        assert_eq!(editable_base_stat_indices(&weapon, &rows), vec![0, 1, 2, 5]);
+
+        let mut armour = ParsedItem::new(Rarity::Rare, "Plate", "Plate");
+        armour.armour = Some(1000);
+        armour.evasion = Some(200);
+        armour.energy_shield = Some(100);
+        assert_eq!(editable_base_stat_indices(&armour, &rows), vec![3, 4, 5]);
+    }
+
+    #[test]
+    fn base_stat_filter_rejects_non_finite_and_invalid_input() {
+        assert!(BaseStatFilter {
+            min: "nan".to_string(),
+            ..Default::default()
+        }
+        .range()
+        .is_none());
+        assert!(BaseStatFilter {
+            max: "inf".to_string(),
+            ..Default::default()
+        }
+        .range()
+        .is_none());
+        assert!(BaseStatFilter {
+            min: "abc".to_string(),
+            ..Default::default()
+        }
+        .range()
+        .is_none());
+        assert_eq!(
+            BaseStatFilter {
+                min: " 100 ".to_string(),
+                ..Default::default()
+            }
+            .range(),
+            Some(RangeFilter {
+                min: Some(100.0),
+                max: None,
+            })
+        );
+        assert!(rows_to_base_stat_filters(&[BaseStatFilter {
+            min: "nan".to_string(),
+            max: "inf".to_string(),
+            enabled: true,
+        }])
+        .is_empty());
+
+        let non_finite = BaseStatFilters {
+            dps: Some(RangeFilter {
+                min: Some(f64::NAN),
+                max: None,
+            }),
+            ..Default::default()
+        };
+        assert!(rows_to_base_stat_filters(&base_stat_filters_to_rows(&non_finite)).is_empty());
+    }
+
+    #[test]
+    fn hydrated_rows_floor_min_and_ceil_max() {
+        let mut item = ParsedItem::new(Rarity::Rare, "Plate", "Plate");
+        item.dps = Some(300.0);
+        item.armour = Some(487);
+        let rows = BaseStatFilter::hydrated(Some(&item));
+        assert_eq!(rows.len(), 6);
+        // floor(300 * 0.9) / ceil(300 * 1.1)
+        assert_eq!(rows[0].min, "270");
+        assert_eq!(rows[0].max, "330");
+        assert_eq!(rows[3].min, "438"); // floor(438.3)
+        assert_eq!(rows[3].max, "536"); // ceil(535.7)
+        assert_eq!(rows[1], BaseStatFilter::default());
+        assert_eq!(rows[2], BaseStatFilter::default());
+        assert_eq!(rows[4], BaseStatFilter::default());
+        assert_eq!(rows[5], BaseStatFilter::default());
+    }
+
+    #[test]
+    fn cache_descriptor_is_stable_and_positional() {
+        let empty = BaseStatFilters::default();
+        assert_eq!(empty.cache_descriptor(), "-,-,-,-,-,-");
+
+        let filters = BaseStatFilters {
+            dps: Some(RangeFilter {
+                min: Some(100.0),
+                max: Some(250.0),
+            }),
+            ev: Some(RangeFilter {
+                min: Some(400.0),
+                max: None,
+            }),
+            es: Some(RangeFilter {
+                min: None,
+                max: Some(500.0),
+            }),
+            ..Default::default()
+        };
+        assert_eq!(
+            filters.cache_descriptor(),
+            "100.0-250.0,-,-,-,400.0-,-500.0"
+        );
+    }
+}

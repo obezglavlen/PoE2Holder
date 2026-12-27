@@ -1,0 +1,114 @@
+# Building PoE2 Holder
+
+The app is a Tauri 2 shell (`src-tauri`) around a Dioxus 0.7 web UI (`crates/ui`, compiled to
+WASM) with the backend in `crates/app` / `crates/core`.
+
+## Prerequisites
+
+Common:
+
+- Rust stable (`rust-toolchain.toml`)
+- WASM target: `rustup target add wasm32-unknown-unknown`
+- Dioxus CLI: `cargo install dioxus-cli --locked --version 0.7.10`
+  (pin the version to the `dioxus` crate in `Cargo.lock`; other 0.7.x `dx` builds log a version
+  incompatibility error)
+- Tauri CLI 2: `cargo install tauri-cli --locked`
+
+Platform:
+
+- **macOS:** Xcode command line tools (`xcode-select --install`). macOS 14+.
+- **Windows:** MSVC build tools ("Desktop development with C++" workload from the Visual Studio
+  Build Tools), WebView2 runtime (preinstalled on Windows 10/11). Tauri downloads NSIS/WiX on
+  demand for the installers.
+
+## Frontend build
+
+The UI is built by Dioxus CLI:
+
+```sh
+cd crates/ui
+dx build --release --platform web
+```
+
+That writes the bundle to `target/dx/poe2holder-ui/release/web/public` (`index.html`, hashed
+`assets/*.js` + `assets/*.wasm`, and the fonts from `crates/ui/public/`). Tauri's
+`frontendDist` is `crates/ui/dist`, so the workspace helper `xtask` runs that `dx` command and
+copies the result into `crates/ui/dist`:
+
+```sh
+cargo run --release -p xtask
+```
+
+`src-tauri/tauri.conf.json` sets both `beforeDevCommand` and `beforeBuildCommand` to
+`cargo run --quiet --release -p xtask`, so `cargo tauri dev` and `cargo tauri build` rebuild the
+frontend and refresh `crates/ui/dist` automatically. `dx` must be on `PATH`.
+
+If builds ever fail with `crates/ui/dist` holding a placeholder `index.html` or stale assets,
+run `cargo run --release -p xtask` by hand and check the `dx` output above it.
+
+## macOS (local)
+
+From the repository root:
+
+```sh
+cargo tauri build --bundles app
+```
+
+Outputs (ad-hoc signed via `bundle.macOS.signingIdentity: "-"`, not notarized):
+
+- App: `target/release/bundle/macos/PoE2 Holder.app`
+
+To ship it, copy the `.app` into the repo-root `dist/` folder (gitignored) and, if a DMG is
+wanted, build one without Finder automation:
+
+```sh
+mkdir -p dist
+cp -R "target/release/bundle/macos/PoE2 Holder.app" "dist/PoE2 Holder.app"
+hdiutil create -volname "PoE2 Holder" -srcfolder "dist/PoE2 Holder.app" -ov -format UDZO \
+  "dist/PoE2 Holder_0.1.0_aarch64.dmg"
+```
+
+Plain `cargo tauri build` additionally tries Tauri's DMG bundler, which drives Finder through
+AppleScript (`bundle_dmg.sh`) and can time out in headless sessions; the `.app` is still produced
+in that case. Because the app is not notarized, right-click → Open on first launch, or strip
+quarantine from a downloaded copy with `xattr -dr com.apple.quarantine "PoE2 Holder.app"`.
+
+## macOS (CI)
+
+`.github/workflows/build-macos.yml` runs on `macos-latest` for pushes to `main`/`rust`,
+pull requests, version tags (`v*`), and manual `workflow_dispatch`. It installs Rust + the
+wasm32 target + `dioxus-cli` 0.7.10 + `tauri-cli`, builds the frontend (`cargo run --release -p
+xtask` → `dx build --release --platform web`), then runs `cargo tauri build --target <triple>
+--bundles app` for both `aarch64-apple-darwin` (arm64) and `x86_64-apple-darwin` (x86_64) in a
+matrix, packages each `.app` plus a `hdiutil`-built `.dmg` into `dist/`, and uploads them as the
+`poe2holder-macos-arm64` and `poe2holder-macos-x86_64` artifacts.
+
+The app is ad-hoc signed (no Developer ID / notarization), so users still need right-click →
+Open or to strip quarantine. Only the arm64 bundle has been built and verified locally; the
+x86_64 bundle and the workflow itself have not been run here.
+
+## Windows (local)
+
+From a PowerShell prompt at the repository root, after installing the prerequisites above:
+
+```powershell
+pwsh scripts/build-windows.ps1
+```
+
+The script runs the frontend build (`cargo run --release -p xtask` → `dx build --release
+--platform web`), runs `cargo tauri build` (which produces the NSIS and MSI bundles under
+`target\release\bundle\nsis\` and `target\release\bundle\msi\`), and copies the resulting
+`*.exe` / `*.msi` installers into `dist\`.
+
+Running `cargo tauri build` directly from the repo root does the same build; the script only
+adds the `dist\` copy.
+
+## Windows (CI)
+
+`.github/workflows/build-windows.yml` runs on `windows-latest` for pushes to `main`/`rust`,
+pull requests, version tags (`v*`), and manual `workflow_dispatch`. It installs Rust + the wasm32 target,
+`dioxus-cli` 0.7.10 and `tauri-cli`, runs `scripts/build-windows.ps1`, and uploads
+`dist/*.exe` and `dist/*.msi` as the `poe2holder-windows` artifact.
+
+The Windows build has not been executed in this workspace; the workflow is the supported way to
+produce and verify the Windows installer.

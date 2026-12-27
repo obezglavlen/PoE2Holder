@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-scout-currencies"
+description = "Enables the scout_currencies command without any pre-configured scope."
+commands.allow = ["scout_currencies"]
+
+[[permission]]
+identifier = "deny-scout-currencies"
+description = "Denies the scout_currencies command without any pre-configured scope."
+commands.deny = ["scout_currencies"]

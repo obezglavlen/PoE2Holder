@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-listing-trade-url"
+description = "Enables the listing_trade_url command without any pre-configured scope."
+commands.allow = ["listing_trade_url"]
+
+[[permission]]
+identifier = "deny-listing-trade-url"
+description = "Denies the listing_trade_url command without any pre-configured scope."
+commands.deny = ["listing_trade_url"]

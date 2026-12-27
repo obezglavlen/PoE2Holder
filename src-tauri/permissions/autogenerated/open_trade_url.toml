@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-open-trade-url"
+description = "Enables the open_trade_url command without any pre-configured scope."
+commands.allow = ["open_trade_url"]
+
+[[permission]]
+identifier = "deny-open-trade-url"
+description = "Denies the open_trade_url command without any pre-configured scope."
+commands.deny = ["open_trade_url"]

@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-trade-metadata"
+description = "Enables the trade_metadata command without any pre-configured scope."
+commands.allow = ["trade_metadata"]
+
+[[permission]]
+identifier = "deny-trade-metadata"
+description = "Denies the trade_metadata command without any pre-configured scope."
+commands.deny = ["trade_metadata"]

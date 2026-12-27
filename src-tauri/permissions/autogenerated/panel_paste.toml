@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-panel-paste"
+description = "Enables the panel_paste command without any pre-configured scope."
+commands.allow = ["panel_paste"]
+
+[[permission]]
+identifier = "deny-panel-paste"
+description = "Denies the panel_paste command without any pre-configured scope."
+commands.deny = ["panel_paste"]

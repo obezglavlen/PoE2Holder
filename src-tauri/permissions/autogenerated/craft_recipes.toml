@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-craft-recipes"
+description = "Enables the craft_recipes command without any pre-configured scope."
+commands.allow = ["craft_recipes"]
+
+[[permission]]
+identifier = "deny-craft-recipes"
+description = "Denies the craft_recipes command without any pre-configured scope."
+commands.deny = ["craft_recipes"]

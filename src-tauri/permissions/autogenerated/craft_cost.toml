@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-craft-cost"
+description = "Enables the craft_cost command without any pre-configured scope."
+commands.allow = ["craft_cost"]
+
+[[permission]]
+identifier = "deny-craft-cost"
+description = "Denies the craft_cost command without any pre-configured scope."
+commands.deny = ["craft_cost"]

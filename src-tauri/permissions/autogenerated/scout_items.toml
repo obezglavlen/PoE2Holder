@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-scout-items"
+description = "Enables the scout_items command without any pre-configured scope."
+commands.allow = ["scout_items"]
+
+[[permission]]
+identifier = "deny-scout-items"
+description = "Denies the scout_items command without any pre-configured scope."
+commands.deny = ["scout_items"]

@@ -16,14 +16,14 @@ foreach ($tool in @("cargo", "dx")) {
 cargo run --release -p xtask
 if ($LASTEXITCODE -ne 0) { throw "frontend build failed" }
 
-# Tauri NSIS + MSI bundles for the workspace member src-tauri.
-cargo tauri build
+# Only the NSIS .exe installer (no MSI) for the workspace member src-tauri.
+cargo tauri build --bundles nsis
 if ($LASTEXITCODE -ne 0) { throw "cargo tauri build failed" }
 
-$bundleDir = Join-Path $root "target\release\bundle"
-$installers = @(Get-ChildItem -Path $bundleDir -Recurse -File -Include *.exe, *.msi -ErrorAction SilentlyContinue)
+$bundleDir = Join-Path $root "target\release\bundle\nsis"
+$installers = @(Get-ChildItem -Path $bundleDir -Recurse -File -Include *.exe -ErrorAction SilentlyContinue)
 if ($installers.Count -eq 0) {
-    throw "No .exe or .msi installer found under $bundleDir"
+    throw "No .exe installer found under $bundleDir"
 }
 
 $dist = Join-Path $root "dist"

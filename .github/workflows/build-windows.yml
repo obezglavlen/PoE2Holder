@@ -31,11 +31,9 @@ jobs:
         shell: pwsh
         run: ./scripts/build-windows.ps1
 
-      - name: Upload installers
+      - name: Upload exe
         uses: actions/upload-artifact@v4
         with:
           name: poe2holder-windows
-          path: |
-            dist/*.exe
-            dist/*.msi
+          path: dist/*.exe
           if-no-files-found: error

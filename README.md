@@ -48,7 +48,7 @@ The ad-hoc signed (not notarized) app lands at `target/release/bundle/macos/PoE2
 (ARM64 on Apple Silicon); copy it into `dist/` to distribute, and see `docs/BUILDING.md` for
 building a `.dmg` with `hdiutil` (Tauri's own DMG step drives Finder and can time out headless).
 CI: `.github/workflows/build-macos.yml` builds arm64 and x86_64 bundles and uploads
-`dist/*.app` + `dist/*.dmg` as artifacts. On first launch, right-click → Open (or
+`dist/*.dmg` as artifacts. On first launch, right-click → Open (or
 `xattr -dr com.apple.quarantine` on a copy downloaded from elsewhere) because the app is not
 notarized.
 
@@ -61,7 +61,7 @@ pwsh scripts/build-windows.ps1
 ```
 
 CI: `.github/workflows/build-windows.yml` builds on `windows-latest` and uploads the
-installer(s) (`dist\*.exe`, `dist\*.msi`) as workflow artifacts. A Windows build has not been
+NSIS installer (`dist\*.exe`) as the `poe2holder-windows` artifact. A Windows build has not been
 run in this repository yet; the workflow is the way to produce it.
 
 ## Secret storage
@@ -91,7 +91,7 @@ on macOS, `%APPDATA%\Poe2Holder` on Windows.
 
 ## Windows notes
 
-The Windows build uses the MSVC toolchain, ships with WebView2 and creates NSIS and/or MSI
-installers. The Windows platform layer (`src-tauri/src/platform/windows.rs`), Credential Manager
+The Windows build uses the MSVC toolchain, ships with WebView2 and creates an NSIS `.exe`
+installer. The Windows platform layer (`src-tauri/src/platform/windows.rs`), Credential Manager
 storage and Windows install discovery compile for Windows but have not been run on real Windows
 hardware here.

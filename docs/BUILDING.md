@@ -80,7 +80,7 @@ pull requests, version tags (`v*`), and manual `workflow_dispatch`. It installs 
 wasm32 target + `dioxus-cli` 0.7.10 + `tauri-cli`, builds the frontend (`cargo run --release -p
 xtask` → `dx build --release --platform web`), then runs `cargo tauri build --target <triple>
 --bundles app` for both `aarch64-apple-darwin` (arm64) and `x86_64-apple-darwin` (x86_64) in a
-matrix, packages each `.app` plus a `hdiutil`-built `.dmg` into `dist/`, and uploads them as the
+matrix, packages each `.dmg` (from the `.app` via `hdiutil`) into `dist/`, and uploads them as the
 `poe2holder-macos-arm64` and `poe2holder-macos-x86_64` artifacts.
 
 The app is ad-hoc signed (no Developer ID / notarization), so users still need right-click →
@@ -96,19 +96,18 @@ pwsh scripts/build-windows.ps1
 ```
 
 The script runs the frontend build (`cargo run --release -p xtask` → `dx build --release
---platform web`), runs `cargo tauri build` (which produces the NSIS and MSI bundles under
-`target\release\bundle\nsis\` and `target\release\bundle\msi\`), and copies the resulting
-`*.exe` / `*.msi` installers into `dist\`.
+--platform web`), runs `cargo tauri build --bundles nsis` (which produces the NSIS `.exe`
+under `target\release\bundle\nsis\`), and copies the resulting `*.exe` installer into `dist\`.
 
-Running `cargo tauri build` directly from the repo root does the same build; the script only
-adds the `dist\` copy.
+Running `cargo tauri build --bundles nsis` directly from the repo root does the same build; the
+script only adds the `dist\` copy.
 
 ## Windows (CI)
 
 `.github/workflows/build-windows.yml` runs on `windows-latest` for pushes to `main`/`rust`,
 pull requests, version tags (`v*`), and manual `workflow_dispatch`. It installs Rust + the wasm32 target,
 `dioxus-cli` 0.7.10 and `tauri-cli`, runs `scripts/build-windows.ps1`, and uploads
-`dist/*.exe` and `dist/*.msi` as the `poe2holder-windows` artifact.
+`dist/*.exe` as the `poe2holder-windows` artifact.
 
 The Windows build has not been executed in this workspace; the workflow is the supported way to
 produce and verify the Windows installer.

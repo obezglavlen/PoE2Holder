@@ -17,7 +17,11 @@ cargo run --release -p xtask
 if ($LASTEXITCODE -ne 0) { throw "frontend build failed" }
 
 # Only the NSIS .exe installer (no MSI) for the workspace member src-tauri.
-cargo tauri build --bundles nsis
+if ($env:POE2HOLDER_SIGN_UPDATES -eq "1") {
+    cargo tauri build --bundles nsis --config (Join-Path $root "src-tauri\tauri.updater.conf.json")
+} else {
+    cargo tauri build --bundles nsis
+}
 if ($LASTEXITCODE -ne 0) { throw "cargo tauri build failed" }
 
 $bundleDir = Join-Path $root "target\release\bundle\nsis"

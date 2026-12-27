@@ -105,7 +105,7 @@ script only adds the `dist\` copy.
 
 ## Windows (CI)
 
-`.github/workflows/build-windows.yml` runs on `windows-latest` for published GitHub releases
+`.github/workflows/build-macos.yml` also runs on `windows-latest` for published GitHub releases
 (`release: published`) and manual `workflow_dispatch`, and attaches the `.exe` to the release
 (plus uploads it as a workflow artifact). It installs Rust + the wasm32 target,
 `dioxus-cli` 0.7.10 and `tauri-cli`, runs `scripts/build-windows.ps1`, and uploads
@@ -113,3 +113,21 @@ script only adds the `dist\` copy.
 
 The Windows build has not been executed in this workspace; the workflow is the supported way to
 produce and verify the Windows installer.
+
+## Automatic updates
+
+Release builds check the latest GitHub release at startup, download a newer signed update,
+install it and restart the app. A failed check or install is logged and does not prevent startup.
+Development and local builds without an updater public key skip the check.
+
+Before publishing an update-enabled release, generate a Tauri updater signing key with
+`cargo tauri signer generate` and keep the private key and its password in a secure backup.
+Configure the repository Actions variable `UPDATER_PUBLIC_KEY` with the full public key text,
+and the Actions secrets `TAURI_SIGNING_PRIVATE_KEY` and `TAURI_SIGNING_PRIVATE_KEY_PASSWORD`
+with the private key text and its password. Use the same key for every release: existing
+installations trust the public key compiled into their original build. Never commit the private key.
+
+The release tag must match the version in `src-tauri/tauri.conf.json` (with an optional `v`
+prefix). The release workflow signs both macOS archives and the Windows installer and publishes
+`latest.json` only after all platform assets are uploaded. Existing versions without this updater
+must be updated manually once. Manual workflow runs also require the signing configuration.

@@ -131,3 +131,5 @@ The release tag must match the version in `src-tauri/tauri.conf.json` (with an o
 prefix). The release workflow signs both macOS archives and the Windows installer and publishes
 `latest.json` only after all platform assets are uploaded. Existing versions without this updater
 must be updated manually once. Manual workflow runs also require the signing configuration.
+The workflow writes the public key into the release-only Tauri configuration before building so
+Tauri can verify the updater signatures it creates.

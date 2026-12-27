@@ -531,6 +531,11 @@ fn parse_item_class(lines: &[String]) -> Option<(Rarity, String, String, usize)>
         return None;
     }
 
+    // Craft of Exile prefixes custom items with a placeholder name even at normal rarity.
+    if resolved == Rarity::Normal && first == "Crafted Item" && name_lines.len() >= 2 {
+        return Some((resolved, name_lines[1].clone(), name_lines[1].clone(), index + 2));
+    }
+
     // Rare and unique items have separate name and base type lines.
     if has_name_and_base && name_lines.len() >= 2 {
         return Some((

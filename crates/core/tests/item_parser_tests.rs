@@ -505,3 +505,30 @@ fn test_stat_templates_segment_wrapped_vs_hybrid() {
         "Ambushing Hits with this Weapon inflict Corrupted Blood on Hit equal to 33% of Damage dealt"
     );
 }
+
+#[test]
+fn parses_craft_of_exile_normal_item_base() {
+    let text = r#"Item Class: Dagger
+Rarity: Normal
+Crafted Item
+Ornate Knife
+--------
+Critical Hit Chance: 15.00%
+Attacks per Second: 1.60
+--------
+Requirements:
+Level: 77
+Dex: 98
+Int: 78
+--------
+Item Level: 100
+--------
+{ Implicit Modifier }
+Damage of Ambushing Hits with this weapon is Lucky
+--------"#;
+    let item = ItemParser::parse(text).unwrap();
+    assert_eq!(item.rarity, Rarity::Normal);
+    assert_eq!(item.name, "Ornate Knife");
+    assert_eq!(item.base_type, "Ornate Knife");
+    assert_eq!(item.item_level, Some(100));
+}

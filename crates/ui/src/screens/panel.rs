@@ -15,10 +15,12 @@ use crate::backend::{
 use crate::commerce::PriceSummaryView;
 use crate::controls::{ButtonKind, PoButton};
 use crate::icons::{Icon, Icons};
+use crate::item_card::{
+    ItemCard, ItemCardData, ItemCardModToggles, ItemCardStatEditor,
+};
 use crate::item_kit::{
-    requires_mod_selection, relevant_base_stat_indices, AccessibilityGuideView, BaseStatFilter,
-    BaseStatFiltersExt, BaseStatsEditorView, BaseStatsReadOnlyView, ItemCardView, ItemDetailsCard,
-    ModsListView, ModsReadOnlyView, PoEmptyState, PoErrorBanner,
+    relevant_base_stat_indices, requires_mod_selection, AccessibilityGuideView, BaseStatFilter,
+    BaseStatFiltersExt, ItemDetailsCard, PoEmptyState, PoErrorBanner,
 };
 use crate::primitives::PoActivity;
 use crate::screens::waystones::WaystoneDetailView;
@@ -310,30 +312,26 @@ pub fn PriceCheckPanel(#[props(default)] backend: BackendHandle) -> Element {
     }
 
     if let Some(item) = item_value.clone() {
-        content.push(rsx! { ItemCardView { item: item.clone() } });
-        let base_indices = relevant_base_stat_indices(Some(&item));
-        if !base_indices.is_empty() {
-            let on_base_change = move |(index, min, max): (usize, String, String)| {
+        let show_mod_toggles = requires_mod_selection(&item) && !item.all_mods().is_empty();
+        let mod_toggles = show_mod_toggles.then(|| ItemCardModToggles {
+            enabled_indices: (state.enabled_mods)(),
+            on_toggle: EventHandler::new(move |index| state.toggle_mod(index)),
+            on_set_all: EventHandler::new(move |all| state.set_all_mods(all)),
+        });
+        let stat_editor = ItemCardStatEditor {
+            filters: (state.base_stats)(),
+            indices: relevant_base_stat_indices(Some(&item)),
+            on_change: EventHandler::new(move |(index, min, max): (usize, String, String)| {
                 state.set_base_stat(index, min, max);
-            };
-            content.push(rsx! {
-                BaseStatsEditorView {
-                    filters: (state.base_stats)(),
-                    indices: base_indices,
-                    on_change: on_base_change,
-                }
-            });
-        }
-        if requires_mod_selection(&item) && !item.all_mods().is_empty() {
-            content.push(rsx! {
-                ModsListView {
-                    item: item.clone(),
-                    enabled_indices: (state.enabled_mods)(),
-                    on_toggle: move |index| state.toggle_mod(index),
-                    on_set_all: move |all| state.set_all_mods(all),
-                }
-            });
-        }
+            }),
+        };
+        content.push(rsx! {
+            ItemCard {
+                data: ItemCardData::from_parsed(&item),
+                stat_editor: Some(stat_editor),
+                mod_toggles,
+            }
+        });
         let can_search = !requires_mod_selection(&item) || !(state.enabled_mods)().is_empty();
         let backend_search = backend.clone();
         content.push(rsx! {
@@ -590,17 +588,8 @@ pub fn CheckPanel(#[props(default)] backend: BackendHandle) -> Element {
                 });
             }
         } else {
-            let has_base_stats = !relevant_base_stat_indices(Some(&item)).is_empty();
-            let has_mods = !item.typed_mods().is_empty();
             content.push(rsx! {
                 div { class: "panel-content",
-                    ItemCardView { item: item.clone() }
-                    if has_base_stats {
-                        BaseStatsReadOnlyView { item: item.clone() }
-                    }
-                    if has_mods {
-                        ModsReadOnlyView { item: item.clone() }
-                    }
                     ItemDetailsCard { item: item.clone() }
                 }
             });

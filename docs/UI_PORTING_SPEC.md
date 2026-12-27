@@ -72,7 +72,7 @@ Port in this order. Each step depends on the ones above it.
    rule, diamond, spinner, tag). Finish: quiet button, plaque, tabs, field,
    select (portal), checkbox, tier badge, modal, rarity panel, icons.
 2. **Shared item kit** (`UI/ItemComponents.swift`)
-   Item card (`ItemCardView` / `RarityPanelModifier`), mod rows with highlighted
+   Item card (`ItemCard` / `RarityPanelModifier`), mod rows with highlighted
    numbers, base-stat cards/editor, price plaque + summary + listing rows, trade
    listing cards, error banner, empty state, accessibility guide. Reused by
    Price Check, Item Info, floating panels, Live Search and the Trade results —
@@ -459,7 +459,7 @@ All values in CSS px = SwiftUI pt.
 | Base-stat label column | 86 wide; filter label column (`tradeQueryLabelWidth`) 120; trade status select width 124; stat min/max field width 92 |
 | Icon button | copy-whisper glyph 24×24; header buttons ≥ 26×32 |
 | Panel padding | 12 (Price Check / Item Info / Trade / Live Search / Settings tabs / Craft & Waystones input strip / floating panel body); Trade filter/name/stat panels 10; entry & listing cards 10 |
-| Plaque / item card / settings card padding | **14** (PoPlaque, ItemCardView, Settings panels, edit sheets, PoPanel with `padding(14)` wrappers) |
+| Plaque / item card / settings card padding | **14** (PoPlaque, ItemCard, Settings panels, edit sheets, PoPanel with `padding(14)` wrappers) |
 | Screen section spacing | 14 (Price Check, Item Info, Trade, Live Search); panel body 12; Craft content 12 |
 
 ### Rounding and token exceptions
@@ -560,7 +560,7 @@ first.
 
 /* RarityPanelModifier — poPanel() chrome in the rarity ink with a top wash band
    (ink 0.20 → ink 0.04 → clear over --wash-height, 56px; 40px compact).
-   Padding 14 corresponds to ItemCardView's own .padding(14). */
+   Padding 14 corresponds to ItemCard's own .padding(14). */
 .rarity-panel {
   --rarity-ink: var(--normal);
   --wash-height: 56px;

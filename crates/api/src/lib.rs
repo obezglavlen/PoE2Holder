@@ -96,6 +96,16 @@ pub struct BaseStatFilters {
     pub ev: Option<RangeFilter>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub es: Option<RangeFilter>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub crit: Option<RangeFilter>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub aps: Option<RangeFilter>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub ward: Option<RangeFilter>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub block: Option<RangeFilter>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub spirit: Option<RangeFilter>,
 }
 
 /// `price_check` payload: `{item, selectedModIndices, baseStats, league}`.
@@ -206,6 +216,9 @@ pub struct FetchedItem {
     pub rune_mods: Option<Vec<String>>,
     pub desecrated_mods: Option<Vec<String>>,
     pub mutated_mods: Option<Vec<String>>,
+    /// Tier numbers per API mod key, aligned with the mod lists above.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub mod_tiers: Option<BTreeMap<String, Vec<Option<i32>>>>,
     pub sockets: Option<Vec<ItemSocket>>,
     pub stack_size: Option<i64>,
     pub max_stack_size: Option<i64>,

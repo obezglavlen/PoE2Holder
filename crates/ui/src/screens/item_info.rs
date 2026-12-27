@@ -45,8 +45,8 @@ fn apply_clipboard(
     }
 }
 
-/// Item Info tab: Clear / Paste actions, the read-only item card, base stats, modifiers and
-/// details card. Auto-pastes quietly on mount; never hits the network.
+/// Item Info tab: Clear / Paste actions and the read-only item card. Auto-pastes quietly on
+/// mount; never hits the network.
 #[component]
 pub fn ItemInfoTab(#[props(default)] backend: BackendHandle) -> Element {
     let mut app_state = use_signal(AppState::default);

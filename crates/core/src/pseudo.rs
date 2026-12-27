@@ -1,4 +1,5 @@
 use std::collections::{HashMap, HashSet};
+use std::sync::OnceLock;
 
 use regex::Regex;
 use serde::{Deserialize, Serialize};
@@ -44,6 +45,43 @@ enum BaseStat {
     Chaos,
 }
 
+/// Per-element resistance totals summed from resistance mod lines.
+#[derive(Debug, Clone, Copy, Default, PartialEq)]
+pub struct ResistanceTotals {
+    pub fire: Option<f64>,
+    pub cold: Option<f64>,
+    pub lightning: Option<f64>,
+    pub chaos: Option<f64>,
+}
+
+/// Sums resistance mod texts into per-element totals; an element is `None` when no mod
+/// contributes to it.
+pub fn resistance_totals<'a, I>(mod_texts: I) -> ResistanceTotals
+where
+    I: IntoIterator<Item = &'a str>,
+{
+    let mut totals = ResistanceTotals::default();
+    let mut add = |stat: BaseStat, value: f64| {
+        let slot = match stat {
+            BaseStat::Fire => &mut totals.fire,
+            BaseStat::Cold => &mut totals.cold,
+            BaseStat::Lightning => &mut totals.lightning,
+            BaseStat::Chaos => &mut totals.chaos,
+            _ => return,
+        };
+        *slot = Some(slot.unwrap_or(0.0) + value);
+    };
+    for text in mod_texts {
+        let Some((stats, value)) = parse_stat_text(text.trim(), None) else {
+            continue;
+        };
+        for stat in stats {
+            add(stat, value);
+        }
+    }
+    totals
+}
+
 /// Collapses plain life/mana/ES/attribute/resistance mods into trade pseudo stat totals.
 pub struct PseudoConverter;
 
@@ -87,6 +125,21 @@ fn simple_rule_specs() -> Vec<(String, Vec<BaseStat>)> {
             ],
         ),
     ]
+}
+
+fn resistance_regex() -> Option<&'static Regex> {
+    static RE: OnceLock<Option<Regex>> = OnceLock::new();
+    RE.get_or_init(|| Regex::new(RESISTANCE_PATTERN).ok()).as_ref()
+}
+
+fn simple_rules() -> &'static [(Regex, Vec<BaseStat>)] {
+    static RULES: OnceLock<Vec<(Regex, Vec<BaseStat>)>> = OnceLock::new();
+    RULES.get_or_init(|| {
+        simple_rule_specs()
+            .into_iter()
+            .filter_map(|(pattern, stats)| Regex::new(&pattern).ok().map(|re| (re, stats)))
+            .collect()
+    })
 }
 
 impl PseudoConverter {
@@ -241,46 +294,47 @@ impl PseudoConverter {
     // MARK: - Private
 
     fn parse(mod_: &Mod) -> Option<(Vec<BaseStat>, f64)> {
-        let text = mod_.text.trim();
-        let signed_value = |magnitude: f64| {
-            if text.starts_with('-') {
-                -magnitude
-            } else {
-                magnitude
-            }
-        };
-
-        if let Ok(re) = Regex::new(RESISTANCE_PATTERN) {
-            if let Some(caps) = re.captures(text) {
-                let stat = match caps.get(2)?.as_str().to_lowercase().as_str() {
-                    "fire" => BaseStat::Fire,
-                    "cold" => BaseStat::Cold,
-                    "lightning" => BaseStat::Lightning,
-                    "chaos" => BaseStat::Chaos,
-                    _ => return None,
-                };
-                let captured = caps
-                    .get(1)
-                    .and_then(|m| m.as_str().parse::<f64>().ok())
-                    .or_else(|| mod_.values.first().copied())
-                    .unwrap_or(0.0);
-                return Some((vec![stat], signed_value(captured)));
-            }
-        }
-
-        for (pattern, stats) in simple_rule_specs() {
-            if let Ok(re) = Regex::new(&pattern) {
-                if let Some(caps) = re.captures(text) {
-                    let captured = caps
-                        .get(1)
-                        .and_then(|m| m.as_str().parse::<f64>().ok())
-                        .or_else(|| mod_.values.first().copied())
-                        .unwrap_or(0.0);
-                    return Some((stats, signed_value(captured)));
-                }
-            }
-        }
-
-        None
+        parse_stat_text(mod_.text.trim(), mod_.values.first().copied())
     }
+}
+
+fn parse_stat_text(text: &str, fallback: Option<f64>) -> Option<(Vec<BaseStat>, f64)> {
+    let signed_value = |magnitude: f64| {
+        if text.starts_with('-') {
+            -magnitude
+        } else {
+            magnitude
+        }
+    };
+
+    if let Some(re) = resistance_regex() {
+        if let Some(caps) = re.captures(text) {
+            let stat = match caps.get(2)?.as_str().to_lowercase().as_str() {
+                "fire" => BaseStat::Fire,
+                "cold" => BaseStat::Cold,
+                "lightning" => BaseStat::Lightning,
+                "chaos" => BaseStat::Chaos,
+                _ => return None,
+            };
+            let captured = caps
+                .get(1)
+                .and_then(|m| m.as_str().parse::<f64>().ok())
+                .or(fallback)
+                .unwrap_or(0.0);
+            return Some((vec![stat], signed_value(captured)));
+        }
+    }
+
+    for (re, stats) in simple_rules() {
+        if let Some(caps) = re.captures(text) {
+            let captured = caps
+                .get(1)
+                .and_then(|m| m.as_str().parse::<f64>().ok())
+                .or(fallback)
+                .unwrap_or(0.0);
+            return Some((stats.clone(), signed_value(captured)));
+        }
+    }
+
+    None
 }

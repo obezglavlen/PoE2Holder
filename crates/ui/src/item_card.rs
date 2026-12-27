@@ -1,0 +1,1062 @@
+//! Universal item card: one normalized model built from clipboard or trade items, plus the
+//! rarity-tinted card component shared by every screen.
+
+use std::collections::HashSet;
+
+use dioxus::prelude::*;
+use poe2holder_api::{FetchedItem, ItemProperty};
+use poe2holder_core::{
+    derive_property_stats, parsed_item_derived, resistance_totals, DerivedStats, ModType,
+    ParsedItem, Rarity, ResistanceTotals,
+};
+
+use crate::controls::{ButtonKind, PoButton, PoCheckbox};
+use crate::item_kit::{
+    base_stat_cells_from_stats, base_stat_grid, rarity_color, BaseStatFilter, HighlightedModText,
+};
+use crate::primitives::{OrnamentRule, PoDiamond, PoTierBadge, SectionRule};
+use crate::theme::{ARMOUR, ENERGY_SHIELD, THEME};
+use crate::trade_query_editor::{strip_poe_trade_markup, trade_display_name, trade_mod_groups};
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ItemCardStat {
+    pub label: String,
+    pub value: String,
+    pub color: &'static str,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ItemCardMod {
+    pub text: String,
+    pub tier: Option<i32>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ItemCardModGroup {
+    pub label: Option<String>,
+    pub mods: Vec<ItemCardMod>,
+}
+
+/// Optional inline base-stat editor: editable min/max cells replace filterable stats.
+#[derive(Clone, PartialEq)]
+pub struct ItemCardStatEditor {
+    pub filters: Vec<BaseStatFilter>,
+    pub indices: Vec<usize>,
+    pub on_change: EventHandler<(usize, String, String)>,
+}
+
+/// Optional interactive mod toggles. Indices are into the flattened [`ItemCardData::mods`]
+/// order (same order as `ParsedItem::typed_mods` for clipboard items).
+#[derive(Clone, PartialEq)]
+pub struct ItemCardModToggles {
+    pub enabled_indices: HashSet<usize>,
+    pub on_toggle: EventHandler<usize>,
+    pub on_set_all: EventHandler<bool>,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct ItemCardData {
+    pub rarity: Rarity,
+    pub name: String,
+    pub base_type: String,
+    pub item_level: Option<i64>,
+    pub quality: Option<i32>,
+    pub corrupted: bool,
+    pub unidentified: bool,
+    pub stats: Vec<ItemCardStat>,
+    pub mods: Vec<ItemCardModGroup>,
+}
+
+impl ItemCardData {
+    pub fn from_parsed(item: &ParsedItem) -> Self {
+        let derived = parsed_item_derived(item);
+        let mods = parsed_mod_groups(item);
+        let property_rows = property_stat_rows(
+            item.properties
+                .iter()
+                .map(|property| (property.name.as_str(), property.values.as_slice())),
+        );
+        let resistances = resistance_totals(
+            mods.iter()
+                .flat_map(|group| group.mods.iter())
+                .map(|modifier| modifier.text.as_str()),
+        );
+        Self {
+            rarity: item.rarity,
+            name: item.name.clone(),
+            base_type: item.base_type.clone(),
+            item_level: item.item_level.map(i64::from),
+            quality: item.quality,
+            corrupted: item.corrupted,
+            unidentified: !item.identified,
+            stats: build_stats(&derived, resistances, &property_rows),
+            mods,
+        }
+    }
+
+    pub fn from_fetched(item: &FetchedItem) -> Self {
+        let properties = cleaned_properties(item.properties.as_deref());
+        let derived = derive_property_stats(
+            properties
+                .iter()
+                .map(|(name, values)| (name.as_str(), values.as_slice())),
+        );
+        let property_rows = property_stat_rows(
+            properties
+                .iter()
+                .map(|(name, values)| (name.as_str(), values.as_slice())),
+        );
+        let quality = properties.iter().find_map(|(name, values)| {
+            if !name.trim().eq_ignore_ascii_case("quality") {
+                return None;
+            }
+            let value = values.first().and_then(|row| row.first())?;
+            value
+                .trim()
+                .trim_start_matches('+')
+                .trim_end_matches('%')
+                .trim()
+                .parse::<f64>()
+                .ok()
+                .map(|value| value as i32)
+        });
+        let mods: Vec<ItemCardModGroup> = trade_mod_groups(item)
+            .into_iter()
+            .map(|group| ItemCardModGroup {
+                label: group.label.map(str::to_string),
+                mods: group
+                    .mods
+                    .into_iter()
+                    .zip(group.tiers)
+                    .map(|(text, tier)| ItemCardMod { text, tier })
+                    .collect(),
+            })
+            .collect();
+        let resistances = resistance_totals(
+            mods.iter()
+                .flat_map(|group| group.mods.iter())
+                .map(|modifier| modifier.text.as_str()),
+        );
+        let name = trade_display_name(item);
+        let base_type = [item.type_line.as_deref(), item.base_type.as_deref()]
+            .into_iter()
+            .flatten()
+            .map(|line| strip_poe_trade_markup(line).trim().to_string())
+            .find(|line| !line.is_empty())
+            .unwrap_or_default();
+        Self {
+            rarity: fetched_rarity(item.frame_type),
+            name,
+            base_type,
+            item_level: item.item_level,
+            quality,
+            corrupted: item.corrupted == Some(true),
+            unidentified: item.identified == Some(false),
+            stats: build_stats(&derived, resistances, &property_rows),
+            mods,
+        }
+    }
+}
+
+fn fetched_rarity(frame_type: Option<i64>) -> Rarity {
+    match frame_type {
+        Some(0) => Rarity::Normal,
+        Some(1) => Rarity::Magic,
+        Some(2) => Rarity::Rare,
+        Some(3) => Rarity::Unique,
+        Some(4) => Rarity::Gem,
+        Some(5) => Rarity::Currency,
+        _ => Rarity::Unknown,
+    }
+}
+
+/// Property names already shown in the derived stat grid or meta line.
+const REPRESENTED_PROPERTIES: &[&str] = &[
+    "physical damage",
+    "elemental damage",
+    "fire damage",
+    "cold damage",
+    "lightning damage",
+    "armour",
+    "evasion rating",
+    "evasion",
+    "energy shield",
+    "runic ward",
+    "ward",
+    "block chance",
+    "chance to block",
+    "spirit",
+    "waystone tier",
+    "area level",
+    "item level",
+    "quality",
+    "attacks per second",
+    "critical hit chance",
+    "critical strike chance",
+];
+
+fn property_stat_rows<'a, I>(properties: I) -> Vec<(String, String)>
+where
+    I: IntoIterator<Item = (&'a str, &'a [Vec<String>])>,
+{
+    properties
+        .into_iter()
+        .filter_map(|(name, values)| {
+            let label = name.trim();
+            if label.is_empty() || REPRESENTED_PROPERTIES.contains(&label.to_lowercase().as_str()) {
+                return None;
+            }
+            let value = values
+                .iter()
+                .filter_map(|row| row.first())
+                .map(|cell| cell.trim())
+                .filter(|cell| !cell.is_empty())
+                .collect::<Vec<_>>()
+                .join(", ");
+            (!value.is_empty()).then(|| (label.to_string(), value))
+        })
+        .collect()
+}
+
+fn cleaned_properties(properties: Option<&[ItemProperty]>) -> Vec<(String, Vec<Vec<String>>)> {
+    let Some(properties) = properties else {
+        return Vec::new();
+    };
+    properties
+        .iter()
+        .map(|property| {
+            let name = strip_poe_trade_markup(&property.name);
+            let values = property
+                .values
+                .iter()
+                .map(|row| {
+                    row.iter()
+                        .map(|value| strip_poe_trade_markup(value))
+                        .collect()
+                })
+                .collect();
+            (name, values)
+        })
+        .collect()
+}
+
+fn parsed_mod_groups(item: &ParsedItem) -> Vec<ItemCardModGroup> {
+    let mut groups: Vec<ItemCardModGroup> = Vec::new();
+    let mut last_kind: Option<ModType> = None;
+    for (modifier, kind) in item.typed_mods() {
+        if last_kind != Some(kind) {
+            groups.push(ItemCardModGroup {
+                label: (kind != ModType::Explicit).then(|| kind.display_name().to_string()),
+                mods: Vec::new(),
+            });
+            last_kind = Some(kind);
+        }
+        if let Some(group) = groups.last_mut() {
+            group.mods.push(ItemCardMod {
+                text: modifier.text,
+                tier: modifier.tier,
+            });
+        }
+    }
+    groups
+}
+
+/// Groups `extra_listing_mods` output under the "Extra mods" heading for compact result cards.
+pub fn extra_mods_group(extra_mods: &[String]) -> Vec<ItemCardModGroup> {
+    if extra_mods.is_empty() {
+        return Vec::new();
+    }
+    vec![ItemCardModGroup {
+        label: Some("Extra mods".to_string()),
+        mods: extra_mods
+            .iter()
+            .map(|text| ItemCardMod {
+                text: text.clone(),
+                tier: None,
+            })
+            .collect(),
+    }]
+}
+
+fn format_resistance(value: f64) -> String {
+    if (value - value.round()).abs() < 1e-9 {
+        format!("{value:.0}%")
+    } else {
+        let text = format!("{value:.1}");
+        format!("{}%", text.trim_end_matches('0').trim_end_matches('.'))
+    }
+}
+
+/// Compact number without trailing zeros (`6.5` → "6.5", `2.0` → "2").
+fn trimmed_number(value: f64) -> String {
+    if !value.is_finite() {
+        return value.to_string();
+    }
+    if (value - value.round()).abs() < 1e-9 {
+        format!("{value:.0}")
+    } else {
+        format!("{value:.2}")
+            .trim_end_matches('0')
+            .trim_end_matches('.')
+            .to_string()
+    }
+}
+
+fn build_stats(
+    derived: &DerivedStats,
+    resistances: ResistanceTotals,
+    property_rows: &[(String, String)],
+) -> Vec<ItemCardStat> {
+    let mut stats: Vec<ItemCardStat> = Vec::new();
+    let mut push = |label: &str, value: String, color: &'static str| {
+        stats.push(ItemCardStat {
+            label: label.to_string(),
+            value,
+            color,
+        });
+    };
+    if let (Some(min), Some(max)) = (derived.physical_damage_min, derived.physical_damage_max) {
+        if max > 0 {
+            push("Phys Dmg", format!("{min}–{max}"), THEME.text_primary);
+        }
+    }
+    if let (Some(min), Some(max)) = (derived.elemental_damage_min, derived.elemental_damage_max) {
+        if max > 0 {
+            push("Elem Dmg", format!("{min}–{max}"), THEME.accent);
+        }
+    }
+    if let Some(dps) = derived.dps {
+        push("DPS", format!("{dps:.0}"), THEME.accent);
+    }
+    if let Some(physical) = derived.physical_dps {
+        push("pDPS", format!("{physical:.0}"), THEME.accent);
+    }
+    if let Some(elemental) = derived.elemental_dps {
+        push("eDPS", format!("{elemental:.0}"), THEME.accent);
+    }
+    if let Some(crit) = derived.crit_chance {
+        push(
+            "Crit",
+            format!("{}%", trimmed_number(crit)),
+            THEME.warning,
+        );
+    }
+    if let Some(aps) = derived.attacks_per_second {
+        push("APS", trimmed_number(aps), THEME.text_primary);
+    }
+    if let Some(armour) = derived.armour {
+        push("Armour", armour.to_string(), ARMOUR);
+    }
+    if let Some(evasion) = derived.evasion {
+        push("Evasion", evasion.to_string(), THEME.success);
+    }
+    if let Some(es) = derived.energy_shield {
+        push("ES", es.to_string(), ENERGY_SHIELD);
+    }
+    if let Some(ward) = derived.ward {
+        push("Ward", ward.to_string(), THEME.magic);
+    }
+    if let Some(block) = derived.block_chance {
+        push("Block", format!("{block}%"), THEME.magic);
+    }
+    if let Some(spirit) = derived.spirit {
+        push("Spirit", spirit.to_string(), THEME.unique);
+    }
+    if let Some(fire) = resistances.fire {
+        push("Fire Res", format_resistance(fire), THEME.danger);
+    }
+    if let Some(cold) = resistances.cold {
+        push("Cold Res", format_resistance(cold), ENERGY_SHIELD);
+    }
+    if let Some(lightning) = resistances.lightning {
+        push("Lightning Res", format_resistance(lightning), THEME.warning);
+    }
+    if let Some(chaos) = resistances.chaos {
+        push("Chaos Res", format_resistance(chaos), THEME.magic);
+    }
+    if let Some(tier) = derived.waystone_tier {
+        push("Tier", tier.to_string(), THEME.accent);
+    }
+    if let Some(area) = derived.waystone_area_level {
+        push("Area", area.to_string(), THEME.text_secondary);
+    }
+    for (label, value) in property_rows {
+        push(label, value.clone(), THEME.text_secondary);
+    }
+    stats
+}
+
+/// One item card: rarity-tinted panel with name, meta, stats and grouped modifiers. Empty
+/// sections are omitted; compact density is used for listing rows and search entries.
+#[component]
+pub fn ItemCard(
+    data: ItemCardData,
+    #[props(default)] compact: bool,
+    #[props(default)] stat_editor: Option<ItemCardStatEditor>,
+    #[props(default)] mod_toggles: Option<ItemCardModToggles>,
+) -> Element {
+    let ink = rarity_color(data.rarity);
+    let compact_class = if compact { "rarity-panel--compact" } else { "" };
+
+    let mut meta_parts: Vec<(String, &'static str)> = Vec::new();
+    if let Some(ilvl) = data.item_level {
+        meta_parts.push((format!("iLvl {ilvl}"), THEME.text_secondary));
+    }
+    if let Some(quality) = data.quality {
+        if quality > 0 {
+            meta_parts.push((format!("Q +{quality}%"), THEME.text_secondary));
+        }
+    }
+    if data.unidentified {
+        meta_parts.push(("Unidentified".to_string(), THEME.text_secondary));
+    }
+    if data.corrupted {
+        meta_parts.push(("CORRUPTED".to_string(), THEME.danger));
+    }
+
+    let (stat_cells, stat_filters, stat_change) = match stat_editor {
+        Some(editor) => (
+            base_stat_cells_from_stats(&data.stats, &editor.indices),
+            editor.filters,
+            editor.on_change,
+        ),
+        None => (
+            base_stat_cells_from_stats(&data.stats, &[]),
+            Vec::new(),
+            EventHandler::new(|_: (usize, String, String)| {}),
+        ),
+    };
+    let mod_groups: Vec<&ItemCardModGroup> = data
+        .mods
+        .iter()
+        .filter(|group| !group.mods.is_empty())
+        .collect();
+    let total_mods: usize = mod_groups.iter().map(|group| group.mods.len()).sum();
+    let group_offsets: Vec<usize> = mod_groups
+        .iter()
+        .scan(0usize, |offset, group| {
+            let start = *offset;
+            *offset += group.mods.len();
+            Some(start)
+        })
+        .collect();
+    let mods_header: Element = match &mod_toggles {
+        Some(toggles) => {
+            let on_set_all = toggles.on_set_all;
+            let count = format!("{}/{}", toggles.enabled_indices.len(), total_mods);
+            rsx! {
+                div { class: "mods-list__header item-card__mods-header",
+                    SectionRule { title: "Modifiers" }
+                    span { class: "mods-list__count", "{count}" }
+                    PoButton {
+                        kind: ButtonKind::Quiet,
+                        compact: true,
+                        onclick: move |_| on_set_all.call(true),
+                        "Select All"
+                    }
+                    span { class: "mods-list__dot", "·" }
+                    PoButton {
+                        kind: ButtonKind::Quiet,
+                        compact: true,
+                        onclick: move |_| on_set_all.call(false),
+                        "Deselect All"
+                    }
+                }
+            }
+        }
+        None => rsx! {},
+    };
+
+    rsx! {
+        div {
+            class: "rarity-panel item-card {compact_class}",
+            style: "--rarity-ink: {ink};",
+            div { class: "item-card__name", "{data.name}" }
+            if !data.base_type.is_empty() && data.base_type != data.name {
+                div { class: "item-card__base-type", "{data.base_type}" }
+            }
+            if !meta_parts.is_empty() {
+                div { class: "item-card__meta",
+                    for (index, (text, color)) in meta_parts.iter().enumerate() {
+                        if index > 0 {
+                            PoDiamond { size: 3.0, color: THEME.text_faint.to_string() }
+                        }
+                        span { style: "color: {color};", "{text}" }
+                    }
+                }
+            }
+            if !stat_cells.is_empty() {
+                OrnamentRule {}
+                {base_stat_grid(&stat_cells, &stat_filters, stat_change)}
+            }
+            if !mod_groups.is_empty() {
+                div { class: "item-card__mods",
+                    {mods_header}
+                    for (group_index, group) in mod_groups.iter().enumerate() {
+                        div { key: "group-{group_index}", class: "item-card__mod-group",
+                            if let Some(label) = &group.label {
+                                div { class: "item-card__mod-group-label", "{label}" }
+                            }
+                            for (mod_index, modifier) in group.mods.iter().enumerate() {
+                                {
+                                    let flat_index = group_offsets[group_index] + mod_index;
+                                    match &mod_toggles {
+                                        Some(toggles) => {
+                                            let enabled =
+                                                toggles.enabled_indices.contains(&flat_index);
+                                            let on_toggle = toggles.on_toggle;
+                                            let text_class = if enabled {
+                                                "mod-text--on"
+                                            } else {
+                                                "mod-text--off"
+                                            };
+                                            rsx! {
+                                                button {
+                                                    key: "mod-{mod_index}",
+                                                    r#type: "button",
+                                                    class: "mod-row",
+                                                    role: "checkbox",
+                                                    "aria-checked": if enabled { "true" } else { "false" },
+                                                    onclick: move |_| on_toggle.call(flat_index),
+                                                    span { class: "mod-row__socket",
+                                                        PoCheckbox { checked: enabled }
+                                                    }
+                                                    span { class: "mod-row__body",
+                                                        HighlightedModText {
+                                                            text: modifier.text.clone(),
+                                                            class: text_class.to_string(),
+                                                        }
+                                                    }
+                                                    if let Some(tier) = modifier.tier {
+                                                        PoTierBadge { tier: Some(tier) }
+                                                    }
+                                                }
+                                            }
+                                        }
+                                        None => rsx! {
+                                            div { key: "mod-{mod_index}", class: "mod-row mod-row--readonly",
+                                                PoDiamond {
+                                                    size: 5.0,
+                                                    filled: false,
+                                                    stroke: 2.0,
+                                                    class: "mod-row__bullet",
+                                                    color: "var(--text-faint)".to_string(),
+                                                }
+                                                div { class: "mod-row__body",
+                                                    HighlightedModText { text: modifier.text.clone() }
+                                                }
+                                                if let Some(tier) = modifier.tier {
+                                                    PoTierBadge { tier: Some(tier) }
+                                                }
+                                            }
+                                        },
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::trade_query_editor::extra_listing_mods;
+    use poe2holder_api::{ModMatch, ModMatchResult};
+    use poe2holder_core::{ItemParser, Mod};
+
+    fn stat<'a>(data: &'a ItemCardData, label: &str) -> Option<&'a str> {
+        data.stats
+            .iter()
+            .find(|stat| stat.label == label)
+            .map(|stat| stat.value.as_str())
+    }
+
+    fn fetched_property(name: &str, value: &str) -> ItemProperty {
+        ItemProperty {
+            name: name.to_string(),
+            values: vec![vec![value.to_string(), "1".to_string()]],
+            display_mode: None,
+            r#type: None,
+        }
+    }
+
+    fn core_property(name: &str, value: &str) -> poe2holder_core::ItemProperty {
+        poe2holder_core::ItemProperty {
+            name: name.to_string(),
+            values: vec![vec![value.to_string()]],
+            display_mode: None,
+            r#type: None,
+        }
+    }
+
+    #[test]
+    fn clipboard_and_trade_equivalent_items_have_same_stats() {
+        let text = r#"Rarity: Rare
+Test Blade
+Vaal Blade
+--------
+Item Level: 80
+Quality: 20
+--------
+Physical Damage: 10-22
+Elemental Damage: 5-11
+Critical Hit Chance: 6.5%
+Attacks per Second: 1.5
+Armour: 100
+Evasion Rating: 50
+Energy Shield: 30
+--------
+Explicit Modifiers:
++20% to Fire Resistance
++10% to all Elemental Resistances"#;
+        let parsed = ItemParser::parse(text).unwrap();
+        let fetched = FetchedItem {
+            name: Some("Test Blade".to_string()),
+            type_line: Some("Vaal Blade".to_string()),
+            item_level: Some(80),
+            frame_type: Some(2),
+            properties: Some(vec![
+                fetched_property("Quality", "+20%"),
+                fetched_property("Physical Damage", "10-22"),
+                fetched_property("Elemental Damage", "5-11"),
+                fetched_property("Critical Hit Chance", "6.5%"),
+                fetched_property("Attacks per Second", "1.5"),
+                fetched_property("Armour", "100"),
+                fetched_property("Evasion Rating", "50"),
+                fetched_property("Energy Shield", "30"),
+            ]),
+            explicit_mods: Some(vec![
+                "+20% to Fire Resistance".to_string(),
+                "+10% to all Elemental Resistances".to_string(),
+            ]),
+            ..Default::default()
+        };
+        let from_parsed = ItemCardData::from_parsed(&parsed);
+        let from_fetched = ItemCardData::from_fetched(&fetched);
+        assert_eq!(from_parsed.stats, from_fetched.stats);
+        assert_eq!(from_parsed.rarity, Rarity::Rare);
+        assert_eq!(from_fetched.rarity, Rarity::Rare);
+        assert_eq!(from_parsed.name, from_fetched.name);
+        assert_eq!(from_parsed.base_type, from_fetched.base_type);
+        assert_eq!(from_parsed.item_level, from_fetched.item_level);
+        assert_eq!(from_parsed.quality, from_fetched.quality);
+        assert_eq!(stat(&from_parsed, "Phys Dmg"), Some("10–22"));
+        assert_eq!(stat(&from_parsed, "Elem Dmg"), Some("5–11"));
+        assert_eq!(stat(&from_parsed, "DPS"), Some("36"));
+        assert_eq!(stat(&from_parsed, "pDPS"), Some("24"));
+        assert_eq!(stat(&from_parsed, "eDPS"), Some("12"));
+        assert_eq!(stat(&from_parsed, "Crit"), Some("6.5%"));
+        assert_eq!(stat(&from_parsed, "APS"), Some("1.5"));
+        assert_eq!(stat(&from_parsed, "Armour"), Some("100"));
+        assert_eq!(stat(&from_parsed, "Evasion"), Some("50"));
+        assert_eq!(stat(&from_parsed, "ES"), Some("30"));
+        assert_eq!(stat(&from_parsed, "Fire Res"), Some("30%"));
+        assert_eq!(stat(&from_parsed, "Cold Res"), Some("10%"));
+        assert_eq!(stat(&from_parsed, "Lightning Res"), Some("10%"));
+        assert_eq!(stat(&from_parsed, "Chaos Res"), None);
+        // Crit and APS are first-class rows, never duplicated as generic property rows.
+        assert_eq!(stat(&from_parsed, "Attacks per Second"), None);
+        assert_eq!(stat(&from_parsed, "Critical Hit Chance"), None);
+        let labels: Vec<&str> = from_parsed
+            .stats
+            .iter()
+            .map(|stat| stat.label.as_str())
+            .collect();
+        assert_eq!(
+            labels,
+            vec![
+                "Phys Dmg", "Elem Dmg", "DPS", "pDPS", "eDPS", "Crit", "APS", "Armour", "Evasion",
+                "ES", "Fire Res", "Cold Res", "Lightning Res",
+            ]
+        );
+    }
+
+    #[test]
+    fn parsed_card_derives_stats_from_properties_when_fields_are_unset() {
+        let mut item = ParsedItem::new(Rarity::Rare, "Test Blade", "Vaal Blade");
+        item.properties = vec![
+            core_property("Physical Damage", "10-20"),
+            core_property("Attacks per Second", "1.6"),
+            core_property("Critical Strike Chance", "7.5%"),
+            core_property("Chance to Block", "20%"),
+            core_property("Runic Ward", "40"),
+            core_property("Spirit", "100"),
+        ];
+        let data = ItemCardData::from_parsed(&item);
+        assert_eq!(stat(&data, "Phys Dmg"), Some("10–20"));
+        assert_eq!(stat(&data, "DPS"), Some("24"));
+        assert_eq!(stat(&data, "pDPS"), Some("24"));
+        assert_eq!(stat(&data, "Crit"), Some("7.5%"));
+        assert_eq!(stat(&data, "APS"), Some("1.6"));
+        assert_eq!(stat(&data, "Ward"), Some("40"));
+        assert_eq!(stat(&data, "Block"), Some("20%"));
+        assert_eq!(stat(&data, "Spirit"), Some("100"));
+
+        // Parser zero-fills damage ranges when the item has none: those count as absent.
+        let text = r#"Rarity: Rare
+Test Mail
+Plate
+--------
+Physical Damage: 0-0
+Elemental Damage: 0-0"#;
+        let parsed = ItemParser::parse(text).unwrap();
+        let data = ItemCardData::from_parsed(&parsed);
+        assert_eq!(stat(&data, "Phys Dmg"), None);
+        assert_eq!(stat(&data, "Elem Dmg"), None);
+    }
+
+    #[test]
+    fn absent_stats_and_zero_damage_ranges_are_omitted() {
+        let text = r#"Rarity: Normal
+Simple Blade
+--------
+Physical Damage: 0-0
+Elemental Damage: 0-0"#;
+        let parsed = ItemParser::parse(text).unwrap();
+        let from_parsed = ItemCardData::from_parsed(&parsed);
+        assert!(from_parsed.stats.is_empty());
+
+        let empty = ItemCardData::from_fetched(&FetchedItem::default());
+        assert!(empty.stats.is_empty());
+        assert!(empty.mods.is_empty());
+
+        let zero_ranges = FetchedItem {
+            properties: Some(vec![
+                fetched_property("Physical Damage", "0-0"),
+                fetched_property("Elemental Damage", "0-0"),
+            ]),
+            ..Default::default()
+        };
+        assert!(ItemCardData::from_fetched(&zero_ranges).stats.is_empty());
+    }
+
+    #[test]
+    fn trade_properties_keep_extra_rows_and_strip_markup() {
+        let item = FetchedItem {
+            properties: Some(vec![
+                fetched_property("[Physical|Physical] Damage", "[10-20|10-20]"),
+                fetched_property("Fire Damage", "5-10"),
+                fetched_property("Cold Damage", "5-10"),
+                fetched_property("Attacks per Second", "2.0"),
+                fetched_property("Critical Hit Chance", "5%"),
+            ]),
+            ..Default::default()
+        };
+        let data = ItemCardData::from_fetched(&item);
+        assert_eq!(stat(&data, "Phys Dmg"), Some("10–20"));
+        assert_eq!(stat(&data, "Elem Dmg"), Some("10–20"));
+        assert_eq!(stat(&data, "DPS"), Some("60"));
+        assert_eq!(stat(&data, "pDPS"), Some("30"));
+        assert_eq!(stat(&data, "eDPS"), Some("30"));
+        assert_eq!(stat(&data, "APS"), Some("2"));
+        assert_eq!(stat(&data, "Crit"), Some("5%"));
+        assert_eq!(stat(&data, "Attacks per Second"), None);
+        assert_eq!(stat(&data, "Critical Hit Chance"), None);
+        assert_eq!(stat(&data, "Fire Damage"), None);
+        assert_eq!(stat(&data, "Cold Damage"), None);
+    }
+
+    #[test]
+    fn fetched_trade_mods_use_api_tiers() {
+        let item = FetchedItem {
+            implicit_mods: Some(vec!["+5 to all Attributes".to_string()]),
+            explicit_mods: Some(vec![
+                "+10 to maximum Life".to_string(),
+                "".to_string(),
+                "+25% to Fire Resistance".to_string(),
+            ]),
+            mod_tiers: Some(std::collections::BTreeMap::from([
+                ("implicitMods".to_string(), vec![Some(3)]),
+                (
+                    "explicitMods".to_string(),
+                    vec![Some(1), None, Some(2)],
+                ),
+            ])),
+            ..Default::default()
+        };
+        let data = ItemCardData::from_fetched(&item);
+        assert_eq!(data.mods.len(), 2);
+        assert_eq!(data.mods[0].label.as_deref(), Some("Implicit"));
+        assert_eq!(
+            data.mods[0].mods,
+            vec![ItemCardMod {
+                text: "+5 to all Attributes".to_string(),
+                tier: Some(3),
+            }]
+        );
+        assert_eq!(
+            data.mods[1].mods,
+            vec![
+                ItemCardMod {
+                    text: "+10 to maximum Life".to_string(),
+                    tier: Some(1),
+                },
+                ItemCardMod {
+                    text: "+25% to Fire Resistance".to_string(),
+                    tier: Some(2),
+                },
+            ]
+        );
+    }
+
+    #[test]
+    fn waystone_extra_properties_become_stats() {
+        let item = FetchedItem {
+            properties: Some(vec![
+                fetched_property("Waystone Tier", "15"),
+                fetched_property("Area Level", "80"),
+                fetched_property("Monster Level", "82"),
+                fetched_property("Waystone Drop Chance", "25%"),
+            ]),
+            ..Default::default()
+        };
+        let data = ItemCardData::from_fetched(&item);
+        assert_eq!(stat(&data, "Tier"), Some("15"));
+        assert_eq!(stat(&data, "Area"), Some("80"));
+        assert_eq!(stat(&data, "Monster Level"), Some("82"));
+        assert_eq!(stat(&data, "Waystone Drop Chance"), Some("25%"));
+    }
+
+    #[test]
+    fn waystone_card_ignores_property_crit_chance_like_parser() {
+        let mut waystone = ParsedItem::new(Rarity::Waystone, "Waystone (Tier 15)", "Waystone");
+        waystone.properties = vec![
+            core_property("Waystone Tier", "15"),
+            core_property("Area Level", "80"),
+            core_property("Critical Hit Chance", "5%"),
+        ];
+        let data = ItemCardData::from_parsed(&waystone);
+        assert_eq!(stat(&data, "Tier"), Some("15"));
+        assert_eq!(stat(&data, "Area"), Some("80"));
+        assert_eq!(stat(&data, "Crit"), None);
+
+        let mut rare = ParsedItem::new(Rarity::Rare, "Test Blade", "Vaal Blade");
+        rare.properties = vec![core_property("Critical Strike Chance", "5%")];
+        assert_eq!(stat(&ItemCardData::from_parsed(&rare), "Crit"), Some("5%"));
+    }
+
+    #[test]
+    fn gem_level_property_becomes_a_stat() {
+        let item = FetchedItem {
+            frame_type: Some(4),
+            properties: Some(vec![fetched_property("Level", "20")]),
+            ..Default::default()
+        };
+        let data = ItemCardData::from_fetched(&item);
+        assert_eq!(stat(&data, "Level"), Some("20"));
+    }
+
+    #[test]
+    fn fetched_name_and_base_type_fall_back_to_base_type() {
+        let item = FetchedItem {
+            base_type: Some("Gold Ring".to_string()),
+            ..Default::default()
+        };
+        let data = ItemCardData::from_fetched(&item);
+        assert_eq!(data.name, "Gold Ring");
+        assert_eq!(data.base_type, "Gold Ring");
+    }
+
+    #[test]
+    fn trade_item_derives_dps_from_properties() {
+        let item = FetchedItem {
+            properties: Some(vec![
+                fetched_property("Physical Damage", "10-20"),
+                fetched_property("Attacks per Second", "2.0"),
+            ]),
+            ..Default::default()
+        };
+        let data = ItemCardData::from_fetched(&item);
+        assert_eq!(stat(&data, "Phys Dmg"), Some("10–20"));
+        assert_eq!(stat(&data, "DPS"), Some("30"));
+        assert_eq!(stat(&data, "pDPS"), Some("30"));
+        assert_eq!(stat(&data, "Elem Dmg"), None);
+        assert_eq!(stat(&data, "eDPS"), None);
+    }
+
+    #[test]
+    fn resistance_totals_include_all_elemental_and_all_resistances() {
+        let item = FetchedItem {
+            explicit_mods: Some(vec![
+                "+20% to all Elemental Resistances".to_string(),
+                "+10% to all Resistances".to_string(),
+                "-15% to Fire Resistance".to_string(),
+            ]),
+            ..Default::default()
+        };
+        let data = ItemCardData::from_fetched(&item);
+        assert_eq!(stat(&data, "Fire Res"), Some("15%"));
+        assert_eq!(stat(&data, "Cold Res"), Some("30%"));
+        assert_eq!(stat(&data, "Lightning Res"), Some("30%"));
+        assert_eq!(stat(&data, "Chaos Res"), Some("10%"));
+
+        let no_resistance = FetchedItem {
+            explicit_mods: Some(vec!["+10 to maximum Life".to_string()]),
+            ..Default::default()
+        };
+        let data = ItemCardData::from_fetched(&no_resistance);
+        assert_eq!(stat(&data, "Fire Res"), None);
+        assert_eq!(stat(&data, "Chaos Res"), None);
+    }
+
+    #[test]
+    fn mod_groups_and_tiers_differ_between_clipboard_and_trade_items() {
+        let text = r#"Rarity: Rare
+Doom Loop
+Expert Ring
+--------
+Item Level: 82
+--------
+Implicit:
++5 to all Attributes
+--------
+Explicit Modifiers:
++47 to maximum Life (Tier: 2)
++32% to Fire Resistance (Tier: 5)"#;
+        let parsed = ItemParser::parse(text).unwrap();
+        let clipboard = ItemCardData::from_parsed(&parsed);
+        assert_eq!(clipboard.mods.len(), 2);
+        assert_eq!(clipboard.mods[0].label.as_deref(), Some("Implicit"));
+        assert_eq!(clipboard.mods[0].mods[0].tier, None);
+        assert_eq!(clipboard.mods[1].label, None);
+        assert_eq!(clipboard.mods[1].mods[0].tier, Some(2));
+        assert_eq!(clipboard.mods[1].mods[1].tier, Some(5));
+
+        let fetched = FetchedItem {
+            implicit_mods: Some(vec!["+5 to all Attributes".to_string()]),
+            explicit_mods: Some(vec!["+10 to maximum Life".to_string()]),
+            crafted_mods: Some(vec!["+20% to Fire Resistance".to_string()]),
+            ..Default::default()
+        };
+        let trade = ItemCardData::from_fetched(&fetched);
+        let labels: Vec<Option<&str>> = trade
+            .mods
+            .iter()
+            .map(|group| group.label.as_deref())
+            .collect();
+        assert_eq!(labels, vec![Some("Implicit"), None, Some("Crafted")]);
+        assert!(trade
+            .mods
+            .iter()
+            .flat_map(|group| group.mods.iter())
+            .all(|modifier| modifier.tier.is_none()));
+    }
+
+    #[test]
+    fn unicode_dash_and_to_damage_ranges_keep_weapon_stats() {
+        let text = "Rarity: Rare\nTest Blade\nVaal Blade\n--------\nPhysical Damage: 19–35\nElemental Damage: 5–10\nCritical Hit Chance: 6.5%\nAttacks per Second: 1.15";
+        let parsed = ItemParser::parse(text).unwrap();
+        let from_parsed = ItemCardData::from_parsed(&parsed);
+        let fetched = FetchedItem {
+            name: Some("Test Blade".to_string()),
+            type_line: Some("Vaal Blade".to_string()),
+            frame_type: Some(2),
+            properties: Some(vec![
+                fetched_property("Physical Damage", "19–35"),
+                fetched_property("Elemental Damage", "5–10"),
+                fetched_property("Critical Hit Chance", "6.5%"),
+                fetched_property("Attacks per Second", "1.15"),
+            ]),
+            ..Default::default()
+        };
+        let from_fetched = ItemCardData::from_fetched(&fetched);
+        for data in [&from_parsed, &from_fetched] {
+            assert_eq!(stat(data, "Phys Dmg"), Some("19–35"));
+            assert_eq!(stat(data, "Elem Dmg"), Some("5–10"));
+            assert_eq!(stat(data, "DPS"), Some("40"));
+            assert_eq!(stat(data, "pDPS"), Some("31"));
+            assert_eq!(stat(data, "eDPS"), Some("9"));
+            assert_eq!(stat(data, "Crit"), Some("6.5%"));
+            assert_eq!(stat(data, "APS"), Some("1.15"));
+        }
+        let to_item = FetchedItem {
+            properties: Some(vec![fetched_property("Physical Damage", "19 to 35")]),
+            ..Default::default()
+        };
+        assert_eq!(stat(&ItemCardData::from_fetched(&to_item), "Phys Dmg"), Some("19–35"));
+    }
+
+    #[test]
+    fn flattened_card_mods_align_with_typed_mods_order() {
+        let modifier = |text: &str, tier: Option<i32>| Mod {
+            text: text.to_string(),
+            tier,
+            values: Vec::new(),
+        };
+        let mut item = ParsedItem::new(Rarity::Rare, "Test", "Base");
+        item.implicit_mods = vec![modifier("implicit", None)];
+        item.explicit_mods = vec![modifier("explicit 1", Some(1)), modifier("explicit 2", Some(2))];
+        item.crafted_mods = vec![modifier("crafted", None)];
+        item.fractured_mods = vec![modifier("fractured", None)];
+        item.enchant_mods = vec![modifier("enchant", None)];
+        item.rune_mods = vec![modifier("rune", None)];
+        let data = ItemCardData::from_parsed(&item);
+        let flattened: Vec<&str> = data
+            .mods
+            .iter()
+            .flat_map(|group| group.mods.iter().map(|modifier| modifier.text.as_str()))
+            .collect();
+        let typed: Vec<String> = item
+            .typed_mods()
+            .into_iter()
+            .map(|(modifier, _)| modifier.text)
+            .collect();
+        assert_eq!(flattened, typed);
+        let labels: Vec<Option<&str>> = data.mods.iter().map(|group| group.label.as_deref()).collect();
+        assert_eq!(
+            labels,
+            vec![
+                Some("Implicit"),
+                None,
+                Some("Crafted"),
+                Some("Fractured"),
+                Some("Enchant"),
+                Some("Rune"),
+            ]
+        );
+    }
+
+    #[test]
+    fn extra_only_mod_filter_keeps_current_behaviour() {
+        let item = FetchedItem {
+            explicit_mods: Some(vec![
+                "+10 to maximum Life".to_string(),
+                "+25% to Fire Resistance".to_string(),
+            ]),
+            ..Default::default()
+        };
+        let matched = vec![ModMatch {
+            r#mod: Mod {
+                text: "+80 to maximum Life".to_string(),
+                tier: Some(1),
+                values: vec![80.0],
+            },
+            result: ModMatchResult {
+                stat_id: "explicit.stat_1".to_string(),
+                confidence: 1.0,
+                text: "+# to maximum Life".to_string(),
+            },
+            r#type: ModType::Explicit,
+        }];
+        let extra = extra_listing_mods(&item, &matched);
+        assert_eq!(extra, vec!["+25% to Fire Resistance".to_string()]);
+        let groups = extra_mods_group(&extra);
+        assert_eq!(groups.len(), 1);
+        assert_eq!(groups[0].label.as_deref(), Some("Extra mods"));
+        let texts: Vec<&str> = groups[0]
+            .mods
+            .iter()
+            .map(|modifier| modifier.text.as_str())
+            .collect();
+        assert_eq!(texts, vec!["+25% to Fire Resistance"]);
+        assert!(groups[0]
+            .mods
+            .iter()
+            .all(|modifier| modifier.tier.is_none()));
+        assert!(extra_mods_group(&[]).is_empty());
+    }
+}

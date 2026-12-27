@@ -11,10 +11,12 @@ use crate::backend::{
 use crate::commerce::PriceSummaryView;
 use crate::controls::{ButtonKind, PoButton};
 use crate::icons::{Icon, Icons};
+use crate::item_card::{
+    ItemCard, ItemCardData, ItemCardModToggles, ItemCardStatEditor,
+};
 use crate::item_kit::{
-    rarity_color, requires_mod_selection, relevant_base_stat_indices, BaseStatFilter,
-    BaseStatFiltersExt, BaseStatsEditorView, ItemCardView, ModsListView, PoEmptyState,
-    PoErrorBanner,
+    rarity_color, relevant_base_stat_indices, requires_mod_selection, BaseStatFilter,
+    BaseStatFiltersExt, PoEmptyState, PoErrorBanner,
 };
 use crate::primitives::PoActivity;
 use crate::screens::SETTINGS_LEAGUE;
@@ -292,7 +294,7 @@ pub fn PriceCheckTab(#[props(default)] backend: BackendHandle) -> Element {
     let backend_paste = backend.clone();
     let on_paste = move |_| state.paste(&backend_paste, true);
     let on_clear = move |_| state.clear();
-    let on_base_change = move |(index, min, max): (usize, String, String)| {
+    let on_base_change = EventHandler::new(move |(index, min, max): (usize, String, String)| {
         let mut signal = state.base_stat_filters;
         let mut filters = signal();
         if let Some(row) = filters.get_mut(index) {
@@ -301,7 +303,7 @@ pub fn PriceCheckTab(#[props(default)] backend: BackendHandle) -> Element {
         }
         signal.set(filters);
         state.invalidate();
-    };
+    });
     let on_toggle_mod = move |index: usize| state.toggle_mod(index);
     let on_set_all_mods = move |enabled: bool| state.set_all_mods(enabled);
     let backend_search = backend.clone();
@@ -326,30 +328,17 @@ pub fn PriceCheckTab(#[props(default)] backend: BackendHandle) -> Element {
     let body: Element = match item {
         Some(item) => {
             let base_indices = relevant_base_stat_indices(Some(&item));
-            let base_editor: Element = if base_indices.is_empty() {
-                rsx! {}
-            } else {
-                rsx! {
-                    BaseStatsEditorView {
-                        filters: base_stat_filters(),
-                        indices: base_indices,
-                        on_change: on_base_change,
-                    }
-                }
+            let show_mod_toggles = requires_mod_selection(&item) && !item.all_mods().is_empty();
+            let mod_toggles = show_mod_toggles.then(|| ItemCardModToggles {
+                enabled_indices: enabled_mod_indices(),
+                on_toggle: EventHandler::new(on_toggle_mod),
+                on_set_all: EventHandler::new(on_set_all_mods),
+            });
+            let stat_editor = ItemCardStatEditor {
+                filters: base_stat_filters(),
+                indices: base_indices,
+                on_change: on_base_change,
             };
-            let mods_list: Element =
-                if requires_mod_selection(&item) && !item.all_mods().is_empty() {
-                    rsx! {
-                        ModsListView {
-                            item: item.clone(),
-                            enabled_indices: enabled_mod_indices(),
-                            on_toggle: on_toggle_mod,
-                            on_set_all: on_set_all_mods,
-                        }
-                    }
-                } else {
-                    rsx! {}
-                };
             let results: Element = if loading {
                 rsx! {
                     div {
@@ -393,9 +382,11 @@ pub fn PriceCheckTab(#[props(default)] backend: BackendHandle) -> Element {
                 rsx! {}
             };
             rsx! {
-                ItemCardView { item: item.clone() }
-                {base_editor}
-                {mods_list}
+                ItemCard {
+                    data: ItemCardData::from_parsed(&item),
+                    stat_editor: Some(stat_editor),
+                    mod_toggles,
+                }
                 PoButton {
                     kind: ButtonKind::Primary,
                     class: "price-check__search".to_string(),

@@ -4,7 +4,7 @@
 //!
 //! Kept in the app crate so `PriceEstimator` can depend on them without depending on the UI.
 
-use poe2holder_core::ParsedItem;
+use poe2holder_core::{parsed_item_derived, ParsedItem};
 use serde::{Deserialize, Serialize};
 
 use crate::trade::swift_double_string;
@@ -31,7 +31,9 @@ impl Default for BaseStatFilter {
 
 impl BaseStatFilter {
     /// Fixed row order, matching the trade API keys in `BaseStatFilters`.
-    pub const LABELS: [&'static str; 6] = ["DPS", "pDPS", "eDPS", "Armour", "Evasion", "Energy Shield"];
+    pub const LABELS: [&'static str; 11] = [
+        "DPS", "pDPS", "eDPS", "Armour", "Evasion", "ES", "Crit", "APS", "Ward", "Block", "Spirit",
+    ];
 
     pub fn range(&self) -> Option<RangeFilter> {
         if !self.enabled {
@@ -53,16 +55,22 @@ impl BaseStatFilter {
         Some(RangeFilter { min: lo, max: hi })
     }
 
-    /// Pre-fill the 6 rows from the parsed item's derived stats (-10% / +10%), leaving missing stats blank.
+    /// Pre-fill the 11 rows from the parsed item's derived stats (-10% / +10%), leaving missing stats blank.
     pub fn hydrated(from: Option<&ParsedItem>) -> Vec<BaseStatFilter> {
+        let derived = from.map(parsed_item_derived);
         let stat = |value: Option<i32>| value.map(|v| v as f64);
-        let values: [Option<f64>; 6] = [
-            from.and_then(|i| i.dps),
-            from.and_then(|i| i.physical_dps),
-            from.and_then(|i| i.elemental_dps),
-            stat(from.and_then(|i| i.armour)),
-            stat(from.and_then(|i| i.evasion)),
-            stat(from.and_then(|i| i.energy_shield)),
+        let values: [Option<f64>; 11] = [
+            derived.as_ref().and_then(|i| i.dps),
+            derived.as_ref().and_then(|i| i.physical_dps),
+            derived.as_ref().and_then(|i| i.elemental_dps),
+            stat(derived.as_ref().and_then(|i| i.armour)),
+            stat(derived.as_ref().and_then(|i| i.evasion)),
+            stat(derived.as_ref().and_then(|i| i.energy_shield)),
+            derived.as_ref().and_then(|i| i.crit_chance),
+            derived.as_ref().and_then(|i| i.attacks_per_second),
+            stat(derived.as_ref().and_then(|i| i.ward)),
+            stat(derived.as_ref().and_then(|i| i.block_chance)),
+            stat(derived.as_ref().and_then(|i| i.spirit)),
         ];
         Self::LABELS
             .iter()
@@ -94,6 +102,16 @@ pub struct BaseStatFilters {
     pub ev: Option<RangeFilter>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub es: Option<RangeFilter>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub crit: Option<RangeFilter>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub aps: Option<RangeFilter>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub ward: Option<RangeFilter>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub block: Option<RangeFilter>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub spirit: Option<RangeFilter>,
 }
 
 impl BaseStatFilters {
@@ -104,6 +122,11 @@ impl BaseStatFilters {
             && self.ar.is_none()
             && self.ev.is_none()
             && self.es.is_none()
+            && self.crit.is_none()
+            && self.aps.is_none()
+            && self.ward.is_none()
+            && self.block.is_none()
+            && self.spirit.is_none()
     }
 
     /// Stable string for the summary cache key.
@@ -125,11 +148,16 @@ impl BaseStatFilters {
             f(&self.ar),
             f(&self.ev),
             f(&self.es),
+            f(&self.crit),
+            f(&self.aps),
+            f(&self.ward),
+            f(&self.block),
+            f(&self.spirit),
         ]
         .join(",")
     }
 
-    /// Maps the 6 editable rows (DPS, pDPS, eDPS, Armour, Evasion, Energy Shield) to API filters.
+    /// Maps the 11 editable rows (in `BaseStatFilter::LABELS` order) to API filters.
     pub fn from_filters(filters: &[BaseStatFilter]) -> Self {
         let range = |index: usize| filters.get(index).and_then(|filter| filter.range());
         Self {
@@ -139,6 +167,11 @@ impl BaseStatFilters {
             ar: range(3),
             ev: range(4),
             es: range(5),
+            crit: range(6),
+            aps: range(7),
+            ward: range(8),
+            block: range(9),
+            spirit: range(10),
         }
     }
 }
@@ -158,6 +191,7 @@ pub fn relevant_base_stat_indices(item: Option<&ParsedItem>) -> Vec<usize> {
     let Some(item) = item else {
         return Vec::new();
     };
+    let item = parsed_item_derived(item);
     let mut indices: Vec<usize> = Vec::new();
     // Weapons: DPS, pDPS, eDPS
     if item.dps.is_some()
@@ -176,10 +210,25 @@ pub fn relevant_base_stat_indices(item: Option<&ParsedItem>) -> Vec<usize> {
     if item.energy_shield.is_some() {
         indices.push(5);
     }
+    if item.crit_chance.is_some() {
+        indices.push(6);
+    }
+    if item.attacks_per_second.is_some() {
+        indices.push(7);
+    }
+    if item.ward.is_some() {
+        indices.push(8);
+    }
+    if item.block_chance.is_some() {
+        indices.push(9);
+    }
+    if item.spirit.is_some() {
+        indices.push(10);
+    }
     indices
 }
 
-/// Maps stored base-stat filters to the 6 editable rows (DPS, pDPS, eDPS, Armour, Evasion, Energy Shield).
+/// Maps stored base-stat filters to the 11 editable rows in `BaseStatFilter::LABELS` order.
 pub fn base_stat_filters_to_rows(filters: &BaseStatFilters) -> Vec<BaseStatFilter> {
     let ranges = [
         &filters.dps,
@@ -188,6 +237,11 @@ pub fn base_stat_filters_to_rows(filters: &BaseStatFilters) -> Vec<BaseStatFilte
         &filters.ar,
         &filters.ev,
         &filters.es,
+        &filters.crit,
+        &filters.aps,
+        &filters.ward,
+        &filters.block,
+        &filters.spirit,
     ];
     ranges
         .into_iter()
@@ -254,7 +308,7 @@ mod tests {
             ..Default::default()
         };
         let rows = base_stat_filters_to_rows(&filters);
-        assert_eq!(rows.len(), 6);
+        assert_eq!(rows.len(), 11);
         assert_eq!(
             rows[0],
             BaseStatFilter {
@@ -345,7 +399,7 @@ mod tests {
         item.dps = Some(300.0);
         item.armour = Some(487);
         let rows = BaseStatFilter::hydrated(Some(&item));
-        assert_eq!(rows.len(), 6);
+        assert_eq!(rows.len(), 11);
         // floor(300 * 0.9) / ceil(300 * 1.1)
         assert_eq!(rows[0].min, "270");
         assert_eq!(rows[0].max, "330");
@@ -355,12 +409,66 @@ mod tests {
         assert_eq!(rows[2], BaseStatFilter::default());
         assert_eq!(rows[4], BaseStatFilter::default());
         assert_eq!(rows[5], BaseStatFilter::default());
+        for row in &rows[6..] {
+            assert_eq!(row, &BaseStatFilter::default());
+        }
+    }
+
+    #[test]
+    fn hydrated_rows_cover_crit_aps_ward_block_and_spirit() {
+        let mut item = ParsedItem::new(Rarity::Rare, "Plate", "Plate");
+        item.crit_chance = Some(6.5);
+        item.attacks_per_second = Some(1.5);
+        item.ward = Some(40);
+        item.block_chance = Some(30);
+        item.spirit = Some(80);
+        let rows = BaseStatFilter::hydrated(Some(&item));
+        assert_eq!(rows[6].min, "5"); // floor(5.85)
+        assert_eq!(rows[6].max, "8"); // ceil(7.15)
+        assert_eq!(rows[7].min, "1"); // floor(1.35)
+        assert_eq!(rows[7].max, "2"); // ceil(1.65)
+        assert_eq!(rows[8].min, "36");
+        assert_eq!(rows[8].max, "44");
+        assert_eq!(rows[9].min, "27");
+        assert_eq!(rows[9].max, "33");
+        assert_eq!(rows[10].min, "72");
+        assert_eq!(rows[10].max, "88");
+    }
+
+    #[test]
+    fn relevant_indices_include_crit_aps_ward_block_and_spirit() {
+        let mut item = ParsedItem::new(Rarity::Rare, "Plate", "Plate");
+        item.crit_chance = Some(5.0);
+        item.ward = Some(50);
+        item.block_chance = Some(20);
+        item.spirit = Some(100);
+        assert_eq!(relevant_base_stat_indices(Some(&item)), vec![6, 8, 9, 10]);
+
+        let mut weapon = ParsedItem::new(Rarity::Rare, "Bow", "Bow");
+        weapon.attacks_per_second = Some(1.2);
+        assert_eq!(relevant_base_stat_indices(Some(&weapon)), vec![0, 1, 2, 7]);
+    }
+
+    #[test]
+    fn property_crit_chance_reaches_relevant_and_hydrated() {
+        let mut item = ParsedItem::new(Rarity::Rare, "Test Blade", "Vaal Blade");
+        item.properties = vec![poe2holder_core::ItemProperty {
+            name: "Critical Strike Chance".to_string(),
+            values: vec![vec!["6.5%".to_string()]],
+            display_mode: None,
+            r#type: None,
+        }];
+        assert!(item.crit_chance.is_none());
+        assert_eq!(relevant_base_stat_indices(Some(&item)), vec![6]);
+        let rows = BaseStatFilter::hydrated(Some(&item));
+        assert_eq!(rows[6].min, "5");
+        assert_eq!(rows[6].max, "8");
     }
 
     #[test]
     fn cache_descriptor_is_stable_and_positional() {
         let empty = BaseStatFilters::default();
-        assert_eq!(empty.cache_descriptor(), "-,-,-,-,-,-");
+        assert_eq!(empty.cache_descriptor(), "-,-,-,-,-,-,-,-,-,-,-");
 
         let filters = BaseStatFilters {
             dps: Some(RangeFilter {
@@ -379,7 +487,7 @@ mod tests {
         };
         assert_eq!(
             filters.cache_descriptor(),
-            "100.0-250.0,-,-,-,400.0-,-500.0"
+            "100.0-250.0,-,-,-,400.0-,-500.0,-,-,-,-,-"
         );
     }
 }

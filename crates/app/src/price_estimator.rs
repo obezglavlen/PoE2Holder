@@ -829,6 +829,11 @@ impl PriceEstimator {
                 ar: base_stats.ar.clone(),
                 ev: base_stats.ev.clone(),
                 es: base_stats.es.clone(),
+                crit: base_stats.crit.clone(),
+                aps: base_stats.aps.clone(),
+                ward: base_stats.ward.clone(),
+                block: base_stats.block.clone(),
+                spirit: base_stats.spirit.clone(),
                 ..Default::default()
             },
         })
@@ -1478,6 +1483,26 @@ mod tests {
             min: Some(500.0),
             max: None,
         });
+        base_stats.crit = Some(RangeFilter {
+            min: Some(5.0),
+            max: None,
+        });
+        base_stats.aps = Some(RangeFilter {
+            min: Some(1.2),
+            max: Some(1.4),
+        });
+        base_stats.ward = Some(RangeFilter {
+            min: Some(50.0),
+            max: None,
+        });
+        base_stats.block = Some(RangeFilter {
+            min: Some(20.0),
+            max: None,
+        });
+        base_stats.spirit = Some(RangeFilter {
+            min: Some(100.0),
+            max: None,
+        });
         let plan = estimator
             .build_mod_search_plan(&item, "Standard", None, &base_stats)
             .unwrap();
@@ -1497,6 +1522,11 @@ mod tests {
             .filters
             .clone();
         assert_eq!(equipment.es.as_ref().unwrap().min, Some(500.0));
+        assert_eq!(equipment.crit.as_ref().unwrap().min, Some(5.0));
+        assert_eq!(equipment.aps.as_ref().unwrap().max, Some(1.4));
+        assert_eq!(equipment.ward.as_ref().unwrap().min, Some(50.0));
+        assert_eq!(equipment.block.as_ref().unwrap().min, Some(20.0));
+        assert_eq!(equipment.spirit.as_ref().unwrap().min, Some(100.0));
         assert!(equipment.dps.is_none());
         assert!(plan.type_filters.map_filters.is_none());
     }
@@ -1614,7 +1644,11 @@ mod tests {
         );
         assert_ne!(
             first,
-            PriceEstimator::cache_key_for(&item, "Standard", "similar:all:base:-,-,-,-,-,-:pseudo:")
+            PriceEstimator::cache_key_for(
+                &item,
+                "Standard",
+                "similar:all:base:-,-,-,-,-,-,-,-,-,-,-:pseudo:"
+            )
         );
         let mut different_mod = item.clone();
         different_mod.explicit_mods[0].text = "+50 to maximum Life".to_string();
@@ -1653,10 +1687,10 @@ mod tests {
         assert_ne!(default_plan.cache_key, stats_plan.cache_key);
         assert!(default_plan
             .cache_key
-            .contains(":similar:all:base:-,-,-,-,-,-:pseudo:pseudo.pseudo_total_life:"));
+            .contains(":similar:all:base:-,-,-,-,-,-,-,-,-,-,-:pseudo:pseudo.pseudo_total_life:"));
         assert!(stats_plan
             .cache_key
-            .contains(":similar:all:base:100.0-200.0,-,-,-,-,-:pseudo:pseudo.pseudo_total_life:"));
+            .contains(":similar:all:base:100.0-200.0,-,-,-,-,-,-,-,-,-,-:pseudo:pseudo.pseudo_total_life:"));
     }
 
     #[test]

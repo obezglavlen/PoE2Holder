@@ -50,6 +50,11 @@ pub fn base_stat_filters(filters: api::BaseStatFilters) -> AppBaseStatFilters {
         ar: range(filters.ar),
         ev: range(filters.ev),
         es: range(filters.es),
+        crit: range(filters.crit),
+        aps: range(filters.aps),
+        ward: range(filters.ward),
+        block: range(filters.block),
+        spirit: range(filters.spirit),
     }
 }
 
@@ -67,6 +72,11 @@ pub fn api_base_stat_filters(filters: &AppBaseStatFilters) -> api::BaseStatFilte
         ar: range(&filters.ar),
         ev: range(&filters.ev),
         es: range(&filters.es),
+        crit: range(&filters.crit),
+        aps: range(&filters.aps),
+        ward: range(&filters.ward),
+        block: range(&filters.block),
+        spirit: range(&filters.spirit),
     }
 }
 
@@ -199,6 +209,7 @@ pub fn fetched_item(item: &AppFetchedItem) -> api::FetchedItem {
         rune_mods: item.rune_mods.clone(),
         desecrated_mods: item.desecrated_mods.clone(),
         mutated_mods: item.mutated_mods.clone(),
+        mod_tiers: item.mod_tiers.clone(),
         sockets: item
             .sockets
             .as_ref()
@@ -232,6 +243,7 @@ pub fn app_fetched_item(item: api::FetchedItem) -> AppFetchedItem {
         rune_mods: item.rune_mods,
         desecrated_mods: item.desecrated_mods,
         mutated_mods: item.mutated_mods,
+        mod_tiers: item.mod_tiers,
         sockets: item
             .sockets
             .map(|sockets| sockets.into_iter().map(app_item_socket).collect()),

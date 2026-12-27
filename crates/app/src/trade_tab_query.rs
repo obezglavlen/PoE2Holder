@@ -8,9 +8,9 @@ use regex::Regex;
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
-use poe2holder_core::{ModMatch, StatEntry};
+use poe2holder_core::StatEntry;
 
-use crate::trade::{FetchedItem, ItemProperty, ItemTypeGroup, TradeFilterDef};
+use crate::trade::{ItemTypeGroup, TradeFilterDef};
 use crate::trade_query::{
     SortCriteria, StatCondition, StatCountValue, StatFilterGroup, StatusFilter, TradeQuery,
     ValueRange,
@@ -309,122 +309,6 @@ pub fn normalized_mod_text(text: &str) -> String {
     replaced.split_whitespace().collect::<Vec<_>>().join(" ")
 }
 
-/// Listing mods not covered by the enabled search filters, for mod-filtered searches
-/// (exact unique/currency/gem searches pass no matches and intentionally show none).
-/// Low-confidence (< 0.5) matches are sent as disabled filters, so listing mods matching them are extra.
-pub fn extra_listing_mods(item: &FetchedItem, matched: &[ModMatch]) -> Vec<String> {
-    if matched.is_empty() {
-        return Vec::new();
-    }
-    let mut selected = HashSet::new();
-    for m in matched.iter().filter(|m| m.result.confidence >= 0.5) {
-        selected.insert(normalized_mod_text(&m.r#mod.text));
-        selected.insert(normalized_mod_text(&m.result.text));
-    }
-    let mut seen = HashSet::new();
-    item.trade_mod_groups()
-        .into_iter()
-        .flat_map(|group| group.mods)
-        .filter(|mod_text| {
-            let normalized = normalized_mod_text(mod_text);
-            if selected.contains(&normalized) {
-                return false;
-            }
-            seen.insert(normalized)
-        })
-        .collect()
-}
-
-/// One property line on a fetched item card.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct TradeItemPropertyRow {
-    pub label: String,
-    pub value: String,
-}
-
-/// Property value pairs are `[text, valueTypeInt]`; only the first text element is shown.
-pub fn trade_property_rows(properties: Option<&[ItemProperty]>) -> Vec<TradeItemPropertyRow> {
-    (properties.unwrap_or(&[]))
-        .iter()
-        .filter_map(|property| {
-            let value = property
-                .values
-                .iter()
-                .filter_map(|pair| pair.first())
-                .map(|text| strip_poe_trade_markup(text))
-                .collect::<Vec<_>>()
-                .join(", ");
-            if value.is_empty() {
-                return None;
-            }
-            Some(TradeItemPropertyRow {
-                label: strip_poe_trade_markup(&property.name),
-                value,
-            })
-        })
-        .collect()
-}
-
-/// One group of modifiers shown on a fetched item card.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct TradeModGroup {
-    pub label: Option<String>,
-    pub mods: Vec<String>,
-}
-
-impl FetchedItem {
-    /// Item name, falling back to the base type when the name is empty (unidentified rares).
-    pub fn trade_display_name(&self) -> String {
-        let trimmed_name = self.name.as_deref().map(str::trim).unwrap_or("");
-        if !trimmed_name.is_empty() {
-            return strip_poe_trade_markup(trimmed_name);
-        }
-        let trimmed_type = self.type_line.as_deref().map(str::trim).unwrap_or("");
-        if trimmed_type.is_empty() {
-            "Unknown".to_string()
-        } else {
-            strip_poe_trade_markup(trimmed_type)
-        }
-    }
-
-    /// Non-empty mod groups in tooltip order; explicit mods are unlabeled, others carry a tag.
-    pub fn trade_mod_groups(&self) -> Vec<TradeModGroup> {
-        let groups: [(&str, &Option<Vec<String>>); 8] = [
-            ("Implicit", &self.implicit_mods),
-            ("Enchant", &self.enchant_mods),
-            ("Rune", &self.rune_mods),
-            ("", &self.explicit_mods),
-            ("Fractured", &self.fractured_mods),
-            ("Crafted", &self.crafted_mods),
-            ("Desecrated", &self.desecrated_mods),
-            ("Mutated", &self.mutated_mods),
-        ];
-        groups
-            .into_iter()
-            .filter_map(|(label, raw_mods)| {
-                let mods: Vec<String> = raw_mods
-                    .as_deref()
-                    .unwrap_or(&[])
-                    .iter()
-                    .map(|mod_text| strip_poe_trade_markup(mod_text))
-                    .filter(|mod_text| !mod_text.is_empty())
-                    .collect();
-                if mods.is_empty() {
-                    return None;
-                }
-                Some(TradeModGroup {
-                    label: if label.is_empty() {
-                        None
-                    } else {
-                        Some(label.to_string())
-                    },
-                    mods,
-                })
-            })
-            .collect()
-    }
-}
-
 // MARK: - Item name resolution
 
 /// Maps typed item text to the trade API's `name` (unique name) and/or `type` (base/currency type).
@@ -491,8 +375,6 @@ impl ItemNameResolver {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::trade::{FetchedItem, ItemProperty};
-    use poe2holder_core::{MatchResult, Mod, ModType};
     use serde_json::{json, Value};
 
     fn make_def(id: &str, min_max: Option<bool>, option: bool, input: bool) -> TradeFilterDef {
@@ -995,99 +877,6 @@ mod tests {
         assert_eq!(strip_poe_trade_markup(""), "");
     }
 
-    fn decode_property(json: &str) -> ItemProperty {
-        serde_json::from_str(json).unwrap()
-    }
-
-    #[test]
-    fn trade_property_rows_use_first_value_text_and_skip_empty() {
-        let damage = decode_property(
-            r#"{"name": "[Physical] Damage", "values": [["27-51", 1]], "displayMode": 0, "type": 10}"#,
-        );
-        let bow = decode_property(r#"{"name":"[Bow]","values":[]}"#);
-        let multi = decode_property(
-            r#"{"name":"Quality","values":[["+20%",1],["Extra",1]]}"#,
-        );
-
-        let rows = trade_property_rows(Some(&[bow, damage, multi]));
-        assert_eq!(
-            rows,
-            vec![
-                TradeItemPropertyRow {
-                    label: "Physical Damage".into(),
-                    value: "27-51".into(),
-                },
-                TradeItemPropertyRow {
-                    label: "Quality".into(),
-                    value: "+20%, Extra".into(),
-                },
-            ]
-        );
-        assert_eq!(trade_property_rows(None), Vec::new());
-    }
-
-    fn decode_item(json: &str) -> FetchedItem {
-        serde_json::from_str(json).unwrap()
-    }
-
-    #[test]
-    fn trade_mod_groups_order_labels_and_markup() {
-        let item = decode_item(
-            r#"
-        {
-          "name": "Ventor's Gamble",
-          "typeLine": "Gold Ring",
-          "implicitMods": [{"description": "10% increased [ItemRarity|Rarity of Items] found"}],
-          "explicitMods": [{"description": "+13 to maximum Life"}],
-          "runeMods": [{"description": "Rune mod"}],
-          "desecratedMods": [{"description": "Desecrated mod"}],
-          "mutatedMods": [{"description": "Mutated mod"}]
-        }
-        "#,
-        );
-        assert_eq!(
-            item.trade_mod_groups(),
-            vec![
-                TradeModGroup {
-                    label: Some("Implicit".into()),
-                    mods: vec!["10% increased Rarity of Items found".into()],
-                },
-                TradeModGroup {
-                    label: Some("Rune".into()),
-                    mods: vec!["Rune mod".into()],
-                },
-                TradeModGroup {
-                    label: None,
-                    mods: vec!["+13 to maximum Life".into()],
-                },
-                TradeModGroup {
-                    label: Some("Desecrated".into()),
-                    mods: vec!["Desecrated mod".into()],
-                },
-                TradeModGroup {
-                    label: Some("Mutated".into()),
-                    mods: vec!["Mutated mod".into()],
-                },
-            ]
-        );
-    }
-
-    fn mod_match(mod_text: &str, template: &str, confidence: f64) -> ModMatch {
-        ModMatch {
-            r#mod: Mod {
-                text: mod_text.to_string(),
-                tier: None,
-                values: vec![],
-            },
-            result: MatchResult {
-                stat_id: "explicit.stat_1".into(),
-                confidence,
-                text: template.to_string(),
-            },
-            r#type: ModType::Explicit,
-        }
-    }
-
     #[test]
     fn normalized_mod_text_cases() {
         assert_eq!(
@@ -1099,133 +888,6 @@ mod tests {
             "#% increased attack speed"
         );
         assert_eq!(normalized_mod_text("+13 to maximum Life"), "+# to maximum life");
-    }
-
-    #[test]
-    fn extra_listing_mods_detects_unselected_and_strips_markup() {
-        let item = decode_item(
-            r#"
-        {
-          "name": "Ventor's Gamble",
-          "typeLine": "Gold Ring",
-          "implicitMods": [{"description": "10% increased [ItemRarity|Rarity of Items] found"}],
-          "explicitMods": [
-            {"description": "+13 to maximum Life"},
-            {"description": "+23% to [Fire|Fire] Resistance"},
-            {"description": "12% increased [Attack|Attack] Speed"}
-          ]
-        }
-        "#,
-        );
-        let matched = vec![mod_match("+13 to maximum Life", "+# to maximum Life", 1.0)];
-        assert_eq!(
-            extra_listing_mods(&item, &matched),
-            vec![
-                "10% increased Rarity of Items found",
-                "+23% to Fire Resistance",
-                "12% increased Attack Speed",
-            ]
-        );
-    }
-
-    #[test]
-    fn extra_listing_mods_matches_actual_text_and_template_with_different_roll() {
-        let item = decode_item(
-            r#"
-        {
-          "explicitMods": [
-            {"description": "+82 to maximum Life"},
-            {"description": "25% increased Movement Speed"}
-          ]
-        }
-        "#,
-        );
-        let by_template = vec![mod_match("+50 to maximum Life", "+# to maximum Life", 1.0)];
-        assert_eq!(
-            extra_listing_mods(&item, &by_template),
-            vec!["25% increased Movement Speed"]
-        );
-        let by_actual_text = vec![mod_match(
-            "25% increased Movement Speed",
-            "#% increased Movement Speed",
-            1.0,
-        )];
-        assert_eq!(
-            extra_listing_mods(&item, &by_actual_text),
-            vec!["+82 to maximum Life"]
-        );
-    }
-
-    #[test]
-    fn extra_listing_mods_empty_when_no_mod_filters() {
-        let item = decode_item(r#"{"explicitMods": [{"description": "+13 to maximum Life"}]}"#);
-        assert_eq!(extra_listing_mods(&item, &[]), Vec::<String>::new());
-    }
-
-    #[test]
-    fn extra_listing_mods_treats_low_confidence_matches_as_extra() {
-        let item = decode_item(
-            r#"
-        {
-          "explicitMods": [
-            {"description": "+82 to maximum Life"},
-            {"description": "+42% to Fire Resistance"},
-            {"description": "25% increased Movement Speed"}
-          ]
-        }
-        "#,
-        );
-        let matched = vec![
-            mod_match("+50 to maximum Life", "+# to maximum Life", 1.0),
-            mod_match("+30% to Fire Resistance", "+#% to Fire Resistance", 0.3),
-        ];
-        assert_eq!(
-            extra_listing_mods(&item, &matched),
-            vec!["+42% to Fire Resistance", "25% increased Movement Speed"]
-        );
-    }
-
-    #[test]
-    fn extra_listing_mods_excludes_pseudo_folded_selected_mods() {
-        let item = decode_item(
-            r#"
-        {
-          "explicitMods": [
-            {"description": "+82 to maximum Life"},
-            {"description": "+45% to Fire Resistance"},
-            {"description": "25% increased Movement Speed"}
-          ]
-        }
-        "#,
-        );
-        let matched = vec![
-            mod_match("+40 to maximum Life", "+# to maximum Life", 1.0),
-            mod_match("+35% to Fire Resistance", "+#% to Fire Resistance", 1.0),
-        ];
-        assert_eq!(
-            extra_listing_mods(&item, &matched),
-            vec!["25% increased Movement Speed"]
-        );
-    }
-
-    #[test]
-    fn extra_listing_mods_dedupes_repeated_listing_mods() {
-        let item = decode_item(
-            r#"
-        {
-          "explicitMods": [
-            {"description": "+13 to maximum Life"},
-            {"description": "25% increased Movement Speed"},
-            {"description": "25% increased [Movement|Movement] Speed"}
-          ]
-        }
-        "#,
-        );
-        let matched = vec![mod_match("+13 to maximum Life", "+# to maximum Life", 1.0)];
-        assert_eq!(
-            extra_listing_mods(&item, &matched),
-            vec!["25% increased Movement Speed"]
-        );
     }
 
     #[test]

@@ -8,8 +8,8 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use dioxus::prelude::*;
 use poe2holder_core::{ParsedItem, Rarity, StatEntry};
 use poe2holder_api::{
-    BaseStatFilters, FetchedItem, FilterGroup, ItemProperty, ItemTypeEntry, ItemTypeGroup,
-    LiveSearchConfig, ModMatch, SortCriteria, StatCondition, StatCountValue, StatFilterGroup,
+    BaseStatFilters, FetchedItem, FilterGroup, ItemTypeEntry, ItemTypeGroup, LiveSearchConfig,
+    ModMatch, SortCriteria, StatCondition, StatCountValue, StatFilterGroup,
     StatRange, StatusFilter, TradeFilterDef, TradeFilterGroupDef, TradeFilterInputState,
     TradeFilterOptionDef, TradeFilterValue, TradeQueryBody, TradeSearchConfig, TradeStatRow,
     TradeTabQuery,
@@ -552,13 +552,18 @@ impl LiveSearchConfigExt for LiveSearchConfig {
                 if !requires_mod_selection(&config.item) {
                     return Vec::new();
                 }
-                let fields: [(&str, Option<&poe2holder_api::RangeFilter>); 6] = [
-                    ("Damage per Second", config.base_stats.dps.as_ref()),
-                    ("Physical DPS", config.base_stats.pdps.as_ref()),
-                    ("Elemental DPS", config.base_stats.edps.as_ref()),
-                    ("Armour", config.base_stats.ar.as_ref()),
-                    ("Evasion", config.base_stats.ev.as_ref()),
-                    ("Energy Shield", config.base_stats.es.as_ref()),
+                let fields: [(&str, Option<&poe2holder_api::RangeFilter>); 11] = [
+                    (BaseStatFilter::LABELS[0], config.base_stats.dps.as_ref()),
+                    (BaseStatFilter::LABELS[1], config.base_stats.pdps.as_ref()),
+                    (BaseStatFilter::LABELS[2], config.base_stats.edps.as_ref()),
+                    (BaseStatFilter::LABELS[3], config.base_stats.ar.as_ref()),
+                    (BaseStatFilter::LABELS[4], config.base_stats.ev.as_ref()),
+                    (BaseStatFilter::LABELS[5], config.base_stats.es.as_ref()),
+                    (BaseStatFilter::LABELS[6], config.base_stats.crit.as_ref()),
+                    (BaseStatFilter::LABELS[7], config.base_stats.aps.as_ref()),
+                    (BaseStatFilter::LABELS[8], config.base_stats.ward.as_ref()),
+                    (BaseStatFilter::LABELS[9], config.base_stats.block.as_ref()),
+                    (BaseStatFilter::LABELS[10], config.base_stats.spirit.as_ref()),
                 ];
                 fields
                     .into_iter()
@@ -575,7 +580,7 @@ impl LiveSearchConfigExt for LiveSearchConfig {
     }
 }
 
-/// Maps stored base-stat filters to the 6 editable rows (DPS, pDPS, eDPS, Armour, Evasion, ES).
+/// Maps stored base-stat filters to the 11 editable rows in `BaseStatFilter::LABELS` order.
 pub fn base_stat_filters_to_rows(filters: &BaseStatFilters) -> Vec<BaseStatFilter> {
     let ranges = [
         &filters.dps,
@@ -584,6 +589,11 @@ pub fn base_stat_filters_to_rows(filters: &BaseStatFilters) -> Vec<BaseStatFilte
         &filters.ar,
         &filters.ev,
         &filters.es,
+        &filters.crit,
+        &filters.aps,
+        &filters.ward,
+        &filters.block,
+        &filters.spirit,
     ];
     ranges
         .into_iter()
@@ -674,82 +684,64 @@ pub fn normalized_mod_text(text: &str) -> String {
     replaced.split_whitespace().collect::<Vec<_>>().join(" ")
 }
 
-/// One property line on a fetched item card.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct TradeItemPropertyRow {
-    pub label: String,
-    pub value: String,
-}
-
-/// Property value pairs are `[text, valueTypeInt]`; only the first text element is shown.
-pub fn trade_property_rows(properties: Option<&[ItemProperty]>) -> Vec<TradeItemPropertyRow> {
-    let Some(properties) = properties else {
-        return Vec::new();
-    };
-    properties
-        .iter()
-        .filter_map(|property| {
-            let value = property
-                .values
-                .iter()
-                .filter_map(|values| values.first())
-                .map(|text| strip_poe_trade_markup(text))
-                .collect::<Vec<_>>()
-                .join(", ");
-            if value.is_empty() {
-                return None;
-            }
-            Some(TradeItemPropertyRow {
-                label: strip_poe_trade_markup(&property.name),
-                value,
-            })
-        })
-        .collect()
-}
-
 /// One group of modifiers shown on a fetched item card.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct TradeModGroup {
     pub label: Option<&'static str>,
     pub mods: Vec<String>,
+    /// Tier per mod, aligned with `mods` (`None` when the listing carries no tier).
+    pub tiers: Vec<Option<i32>>,
 }
 
-/// Item name, falling back to the base type when the name is empty (unidentified rares).
+/// Item name, falling back to type line then base type when the name is empty.
 pub fn trade_display_name(item: &FetchedItem) -> String {
     let trimmed_name = item.name.as_deref().map(str::trim).unwrap_or("");
     if !trimmed_name.is_empty() {
         return strip_poe_trade_markup(trimmed_name);
     }
-    let trimmed_type = item.type_line.as_deref().map(str::trim).unwrap_or("");
-    if trimmed_type.is_empty() {
-        "Unknown".to_string()
-    } else {
-        strip_poe_trade_markup(trimmed_type)
+    for fallback in [item.type_line.as_deref(), item.base_type.as_deref()]
+        .into_iter()
+        .flatten()
+    {
+        let trimmed = fallback.trim();
+        if !trimmed.is_empty() {
+            return strip_poe_trade_markup(trimmed);
+        }
     }
+    "Unknown".to_string()
 }
 
 /// Non-empty mod groups in tooltip order; explicit mods are unlabeled, others carry a tag.
 pub fn trade_mod_groups(item: &FetchedItem) -> Vec<TradeModGroup> {
-    let groups: [(Option<&'static str>, &Option<Vec<String>>); 8] = [
-        (Some("Implicit"), &item.implicit_mods),
-        (Some("Enchant"), &item.enchant_mods),
-        (Some("Rune"), &item.rune_mods),
-        (None, &item.explicit_mods),
-        (Some("Fractured"), &item.fractured_mods),
-        (Some("Crafted"), &item.crafted_mods),
-        (Some("Desecrated"), &item.desecrated_mods),
-        (Some("Mutated"), &item.mutated_mods),
+    let groups: [(Option<&'static str>, &str, &Option<Vec<String>>); 8] = [
+        (Some("Implicit"), "implicitMods", &item.implicit_mods),
+        (Some("Enchant"), "enchantMods", &item.enchant_mods),
+        (Some("Rune"), "runeMods", &item.rune_mods),
+        (None, "explicitMods", &item.explicit_mods),
+        (Some("Fractured"), "fracturedMods", &item.fractured_mods),
+        (Some("Crafted"), "craftedMods", &item.crafted_mods),
+        (Some("Desecrated"), "desecratedMods", &item.desecrated_mods),
+        (Some("Mutated"), "mutatedMods", &item.mutated_mods),
     ];
     groups
         .into_iter()
-        .filter_map(|(label, raw_mods)| {
-            let mods: Vec<String> = raw_mods
-                .iter()
-                .flatten()
-                .map(|line| strip_poe_trade_markup(line))
-                .filter(|line| !line.is_empty())
-                .collect();
-            (!mods.is_empty()).then_some(TradeModGroup { label, mods })
+        .filter_map(|(label, key, raw_mods)| {
+            let tiers = item.mod_tiers.as_ref().and_then(|map| map.get(key));
+            let mut mods = Vec::new();
+            let mut aligned_tiers = Vec::new();
+            for (index, line) in raw_mods.iter().flatten().enumerate() {
+                let line = strip_poe_trade_markup(line);
+                if line.is_empty() {
+                    continue;
+                }
+                mods.push(line);
+                aligned_tiers.push(tiers.and_then(|tiers| tiers.get(index).copied().flatten()));
+            }
+            (!mods.is_empty()).then_some(TradeModGroup {
+                label,
+                mods,
+                tiers: aligned_tiers,
+            })
         })
         .collect()
 }
@@ -1716,34 +1708,16 @@ mod tests {
     }
 
     #[test]
-    fn trade_property_rows_and_mod_groups_follow_swift_order() {
+    fn trade_name_and_mod_groups_follow_swift_order() {
         let item = FetchedItem {
             name: Some("[Doom|Doom] Fang".to_string()),
             type_line: Some("Vaal Blade".to_string()),
             item_level: Some(80),
-            properties: Some(vec![
-                ItemProperty {
-                    name: "Physical Damage".to_string(),
-                    values: vec![vec!["10-20".to_string(), "1".to_string()], vec!["physical".to_string()]],
-                    display_mode: None,
-                    r#type: None,
-                },
-                ItemProperty {
-                    name: "Empty".to_string(),
-                    values: vec![],
-                    display_mode: None,
-                    r#type: None,
-                },
-            ]),
             implicit_mods: Some(vec!["[Cold|Cold] Damage".to_string()]),
             explicit_mods: Some(vec!["+10 to maximum Life".to_string(), "".to_string()]),
             ..Default::default()
         };
         assert_eq!(trade_display_name(&item), "Doom Fang");
-        let rows = trade_property_rows(item.properties.as_deref());
-        assert_eq!(rows.len(), 1);
-        assert_eq!(rows[0].label, "Physical Damage");
-        assert_eq!(rows[0].value, "10-20, physical");
         let mod_groups = trade_mod_groups(&item);
         assert_eq!(mod_groups.len(), 2);
         assert_eq!(mod_groups[0].label, Some("Implicit"));
@@ -1753,7 +1727,6 @@ mod tests {
 
         let empty = FetchedItem::default();
         assert_eq!(trade_display_name(&empty), "Unknown");
-        assert!(trade_property_rows(None).is_empty());
         assert!(trade_mod_groups(&empty).is_empty());
     }
 
@@ -2103,18 +2076,71 @@ mod tests {
                     min: Some(250.0),
                     max: None,
                 }),
-                ..Default::default()
+                pdps: Some(poe2holder_api::RangeFilter {
+                    min: Some(200.0),
+                    max: None,
+                }),
+                edps: Some(poe2holder_api::RangeFilter {
+                    min: Some(50.0),
+                    max: None,
+                }),
+                ar: Some(poe2holder_api::RangeFilter {
+                    min: Some(400.0),
+                    max: None,
+                }),
+                ev: Some(poe2holder_api::RangeFilter {
+                    min: Some(300.0),
+                    max: None,
+                }),
+                es: Some(poe2holder_api::RangeFilter {
+                    min: Some(100.0),
+                    max: None,
+                }),
+                crit: Some(poe2holder_api::RangeFilter {
+                    min: Some(5.0),
+                    max: None,
+                }),
+                aps: Some(poe2holder_api::RangeFilter {
+                    min: Some(1.2),
+                    max: None,
+                }),
+                ward: Some(poe2holder_api::RangeFilter {
+                    min: Some(40.0),
+                    max: None,
+                }),
+                block: Some(poe2holder_api::RangeFilter {
+                    min: Some(20.0),
+                    max: None,
+                }),
+                spirit: Some(poe2holder_api::RangeFilter {
+                    min: Some(100.0),
+                    max: None,
+                }),
             },
             league: "Hardcore".to_string(),
         });
         assert_eq!(item_config.league(), "Hardcore");
         assert_eq!(item_config.display_title(), "Doom Fang");
+        let rows: Vec<(String, String)> = item_config
+            .base_stat_rows()
+            .into_iter()
+            .map(|row| (row.label, row.range))
+            .collect();
         assert_eq!(
-            item_config.base_stat_rows(),
-            vec![LiveStatSummary {
-                label: "Damage per Second".to_string(),
-                range: "Min: 250".to_string(),
-            }]
+            rows,
+            vec![
+                ("DPS".to_string(), "Min: 250".to_string()),
+                ("pDPS".to_string(), "Min: 200".to_string()),
+                ("eDPS".to_string(), "Min: 50".to_string()),
+                ("Armour".to_string(), "Min: 400".to_string()),
+                ("Evasion".to_string(), "Min: 300".to_string()),
+                ("ES".to_string(), "Min: 100".to_string()),
+                ("Crit".to_string(), "Min: 5".to_string()),
+                ("APS".to_string(), "Min: 1.2".to_string()),
+                ("Ward".to_string(), "Min: 40".to_string()),
+                ("Block".to_string(), "Min: 20".to_string()),
+                ("Spirit".to_string(), "Min: 100".to_string()),
+            ]
         );
 
         // Exact item types suppress base-stat rows entirely.
@@ -2177,10 +2203,40 @@ mod tests {
             ..Default::default()
         };
         let rows = base_stat_filters_to_rows(&filters);
-        assert_eq!(rows.len(), 6);
+        assert_eq!(rows.len(), 11);
         assert_eq!(rows[5].min, "100");
         assert_eq!(rows[5].max, "200.5");
         assert!(rows[0].min.is_empty());
+
+        let extra = BaseStatFilters {
+            crit: Some(poe2holder_api::RangeFilter {
+                min: Some(5.0),
+                max: None,
+            }),
+            aps: Some(poe2holder_api::RangeFilter {
+                min: Some(1.2),
+                max: None,
+            }),
+            ward: Some(poe2holder_api::RangeFilter {
+                min: Some(40.0),
+                max: None,
+            }),
+            block: Some(poe2holder_api::RangeFilter {
+                min: Some(20.0),
+                max: None,
+            }),
+            spirit: Some(poe2holder_api::RangeFilter {
+                min: Some(100.0),
+                max: None,
+            }),
+            ..Default::default()
+        };
+        let extra_rows = base_stat_filters_to_rows(&extra);
+        assert_eq!(extra_rows[6].min, "5");
+        assert_eq!(extra_rows[7].min, "1.2");
+        assert_eq!(extra_rows[8].min, "40");
+        assert_eq!(extra_rows[9].min, "20");
+        assert_eq!(extra_rows[10].min, "100");
 
         let mut item = ParsedItem::new(Rarity::Rare, "Garb", "Garb");
         item.armour = Some(100);

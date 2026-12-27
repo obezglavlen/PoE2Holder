@@ -25,7 +25,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use uuid::Uuid;
 
-use crate::base_stats::{compact_number, BaseStatFilters};
+use crate::base_stats::{compact_number, BaseStatFilter, BaseStatFilters};
 use crate::live_search::{LiveSearchManager, SessionProvider};
 use crate::logger::log;
 use crate::paths::app_support_dir;
@@ -268,13 +268,18 @@ impl LiveSearchConfig {
                 if !requires_mod_selection(&config.item) {
                     return Vec::new();
                 }
-                let fields: [(&str, &Option<RangeFilter>); 6] = [
-                    ("Damage per Second", &config.base_stats.dps),
-                    ("Physical DPS", &config.base_stats.pdps),
-                    ("Elemental DPS", &config.base_stats.edps),
-                    ("Armour", &config.base_stats.ar),
-                    ("Evasion", &config.base_stats.ev),
-                    ("Energy Shield", &config.base_stats.es),
+                let fields: [(&str, &Option<RangeFilter>); 11] = [
+                    (BaseStatFilter::LABELS[0], &config.base_stats.dps),
+                    (BaseStatFilter::LABELS[1], &config.base_stats.pdps),
+                    (BaseStatFilter::LABELS[2], &config.base_stats.edps),
+                    (BaseStatFilter::LABELS[3], &config.base_stats.ar),
+                    (BaseStatFilter::LABELS[4], &config.base_stats.ev),
+                    (BaseStatFilter::LABELS[5], &config.base_stats.es),
+                    (BaseStatFilter::LABELS[6], &config.base_stats.crit),
+                    (BaseStatFilter::LABELS[7], &config.base_stats.aps),
+                    (BaseStatFilter::LABELS[8], &config.base_stats.ward),
+                    (BaseStatFilter::LABELS[9], &config.base_stats.block),
+                    (BaseStatFilter::LABELS[10], &config.base_stats.spirit),
                 ];
                 fields
                     .into_iter()
@@ -463,6 +468,11 @@ pub fn make_item_trade_config(
         set_range(filter_states, "equipment_filters.ar", &base_stats.ar);
         set_range(filter_states, "equipment_filters.ev", &base_stats.ev);
         set_range(filter_states, "equipment_filters.es", &base_stats.es);
+        set_range(filter_states, "equipment_filters.crit", &base_stats.crit);
+        set_range(filter_states, "equipment_filters.aps", &base_stats.aps);
+        set_range(filter_states, "equipment_filters.ward", &base_stats.ward);
+        set_range(filter_states, "equipment_filters.block", &base_stats.block);
+        set_range(filter_states, "equipment_filters.spirit", &base_stats.spirit);
     };
     let add_item_level = |filter_states: &mut HashMap<String, TradeFilterInputState>| {
         if let Some(ilvl) = item.item_level {
@@ -1739,15 +1749,15 @@ mod tests {
             config.base_stat_rows(),
             vec![
                 LiveStatSummary {
-                    label: "Damage per Second".into(),
+                    label: "DPS".into(),
                     range: "Min: 100".into(),
                 },
                 LiveStatSummary {
-                    label: "Damage per Second".into(),
+                    label: "DPS".into(),
                     range: "Max: 200".into(),
                 },
                 LiveStatSummary {
-                    label: "Physical DPS".into(),
+                    label: "pDPS".into(),
                     range: "Min: 300".into(),
                 },
                 LiveStatSummary {
@@ -1944,6 +1954,26 @@ mod tests {
                 min: Some(50.0),
                 max: Some(50.0),
             }),
+            crit: Some(RangeFilter {
+                min: Some(5.0),
+                max: None,
+            }),
+            aps: Some(RangeFilter {
+                min: Some(1.2),
+                max: None,
+            }),
+            ward: Some(RangeFilter {
+                min: Some(40.0),
+                max: None,
+            }),
+            block: Some(RangeFilter {
+                min: Some(20.0),
+                max: None,
+            }),
+            spirit: Some(RangeFilter {
+                min: Some(100.0),
+                max: None,
+            }),
             ..Default::default()
         };
         let config = LiveSearchConfig::Item(ItemSearchConfig {
@@ -1955,12 +1985,17 @@ mod tests {
         assert_eq!(
             config.base_stat_rows(),
             vec![
-                LiveStatSummary { label: "Physical DPS".into(), range: "Min: 300".into() },
-                LiveStatSummary { label: "Physical DPS".into(), range: "Max: 500".into() },
-                LiveStatSummary { label: "Elemental DPS".into(), range: "Max: 150".into() },
+                LiveStatSummary { label: "pDPS".into(), range: "Min: 300".into() },
+                LiveStatSummary { label: "pDPS".into(), range: "Max: 500".into() },
+                LiveStatSummary { label: "eDPS".into(), range: "Max: 150".into() },
                 LiveStatSummary { label: "Evasion".into(), range: "Min: 200".into() },
-                LiveStatSummary { label: "Energy Shield".into(), range: "Min: 50".into() },
-                LiveStatSummary { label: "Energy Shield".into(), range: "Max: 50".into() },
+                LiveStatSummary { label: "ES".into(), range: "Min: 50".into() },
+                LiveStatSummary { label: "ES".into(), range: "Max: 50".into() },
+                LiveStatSummary { label: "Crit".into(), range: "Min: 5".into() },
+                LiveStatSummary { label: "APS".into(), range: "Min: 1.2".into() },
+                LiveStatSummary { label: "Ward".into(), range: "Min: 40".into() },
+                LiveStatSummary { label: "Block".into(), range: "Min: 20".into() },
+                LiveStatSummary { label: "Spirit".into(), range: "Min: 100".into() },
             ]
         );
         let no_stats = LiveSearchConfig::Trade(TradeSearchConfig {

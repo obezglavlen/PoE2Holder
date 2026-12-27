@@ -6,18 +6,15 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use dioxus::prelude::*;
 
 use crate::backend::{
-    FetchedItemExt, FetchedListing, ListingInfoExt, Poe2ScoutPricePoint, PriceSummary,
-    PricedResult, PricedResultExt, QueryMode,
+    FetchedListing, ListingInfoExt, Poe2ScoutPricePoint, PriceSummary, PricedResult,
+    PricedResultExt, QueryMode,
 };
 use crate::controls::{sleep_ms, ButtonKind, PoButton, PoSelect};
 use crate::icons::{Icon, Icons};
-use crate::item_kit::{format_price, HighlightedModText};
-use crate::primitives::{PoDiamond, PoPlaque, SectionRule};
-use crate::theme::THEME;
-use crate::trade_query_editor::{
-    extra_listing_mods, strip_poe_trade_markup, trade_display_name, trade_mod_groups,
-    trade_property_rows,
-};
+use crate::item_card::{extra_mods_group, ItemCard, ItemCardData};
+use crate::item_kit::format_price;
+use crate::primitives::{PoPlaque, SectionRule};
+use crate::trade_query_editor::extra_listing_mods;
 
 static NEXT_GRADIENT: AtomicU64 = AtomicU64::new(1);
 
@@ -49,18 +46,6 @@ pub fn LeaguePicker(
                 class: "league-picker__select".to_string(),
             }
         }
-    }
-}
-
-fn listing_rarity_color(frame_type: i64) -> &'static str {
-    match frame_type {
-        0 => THEME.normal,
-        1 => THEME.magic,
-        2 => THEME.rare,
-        3 => THEME.unique,
-        4 => THEME.gem,
-        5 => THEME.currency,
-        _ => THEME.text_primary,
     }
 }
 
@@ -386,7 +371,8 @@ pub fn ListingRowView(
     #[props(default)] on_copy_whisper: Option<EventHandler<String>>,
 ) -> Element {
     let mut copied = use_signal(|| false);
-    let name = result.listing.item.display_name();
+    let mut data = ItemCardData::from_fetched(&result.listing.item);
+    data.mods = extra_mods_group(&extra_mods);
     let seller = result.listing.listing.seller().map(str::to_string);
     let display_price = result.listing.listing.display_price();
     let chaos = result.chaos_value;
@@ -419,45 +405,42 @@ pub fn ListingRowView(
     };
     rsx! {
         div { class: "listing-row",
-            div { class: "listing-row__main",
-                span { class: "listing-row__name", "{name}" }
-                if let Some(seller) = seller {
-                    span { class: "listing-row__seller", "{seller}" }
-                }
-                if !extra_mods.is_empty() {
-                    div { class: "listing-row__extras",
-                        span { class: "listing-row__extras-label", "Extra mods" }
-                        for (index, extra) in extra_mods.iter().enumerate() {
-                            span { key: "{index}", class: "listing-row__extra", "{extra}" }
-                        }
+            ItemCard {
+                data,
+                compact: true,
+            }
+            div { class: "listing-card__footer",
+                div { class: "listing-card__commerce",
+                    if let Some(seller) = seller {
+                        span { class: "listing-card__seller", "{seller}" }
+                    }
+                    span { class: "listing-card__price", "{display_price}" }
+                    if let Some(chaos) = chaos {
+                        span { class: "listing-row__chaos", "{format_price(chaos)}c" }
                     }
                 }
-            }
-            div { class: "listing-row__price-col",
-                span { class: "listing-row__price", "{display_price}" }
-                if let Some(chaos) = chaos {
-                    span { class: "listing-row__chaos", "{format_price(chaos)}c" }
-                }
-            }
-            if let Some(on_open_trade) = on_open_trade {
-                PoButton {
-                    kind: ButtonKind::Secondary,
-                    compact: true,
-                    disabled: trade_busy,
-                    aria_label: Some("Open this listing's exact search on pathofexile2.com".to_string()),
-                    onclick: move |_| on_open_trade.call(()),
-                    Icon { name: Icons::Safari, size: 10 }
-                    "Trade"
-                }
-            }
-            if show_copy {
-                button {
-                    r#type: "button",
-                    class: "{copy_class}",
-                    "aria-label": "Copy whisper",
-                    title: if is_copied { "Whisper copied" } else { "Copy whisper" },
-                    onclick: copy_click,
-                    Icon { name: if is_copied { Icons::Checkmark } else { Icons::DocOnDoc }, size: 13 }
+                div { class: "listing-card__actions",
+                    if let Some(on_open_trade) = on_open_trade {
+                        PoButton {
+                            kind: ButtonKind::Secondary,
+                            compact: true,
+                            disabled: trade_busy,
+                            aria_label: Some("Open this listing's exact search on pathofexile2.com".to_string()),
+                            onclick: move |_| on_open_trade.call(()),
+                            Icon { name: Icons::Safari, size: 10 }
+                            "Trade"
+                        }
+                    }
+                    if show_copy {
+                        button {
+                            r#type: "button",
+                            class: "{copy_class}",
+                            "aria-label": "Copy whisper",
+                            title: if is_copied { "Whisper copied" } else { "Copy whisper" },
+                            onclick: copy_click,
+                            Icon { name: if is_copied { Icons::Checkmark } else { Icons::DocOnDoc }, size: 13 }
+                        }
+                    }
                 }
             }
         }
@@ -590,8 +573,8 @@ pub fn PriceSummaryView(
     }
 }
 
-/// Full listing card shared by Trade tab results and Live Search new listings: rarity name,
-/// meta line, properties, grouped modifiers and Copy Whisper / Trade actions (`TradeListingCard`).
+/// Full listing card shared by Trade tab results and Live Search new listings: universal item
+/// card and Copy Whisper / Trade actions (`TradeListingCard`).
 #[component]
 pub fn TradeListingCard(
     listing: FetchedListing,
@@ -599,43 +582,10 @@ pub fn TradeListingCard(
     #[props(default)] trade_busy: bool,
     #[props(default)] on_copy_whisper: Option<EventHandler<String>>,
 ) -> Element {
-    let item = &listing.item;
-    let name = trade_display_name(item);
-    let color = listing_rarity_color(item.frame_type.unwrap_or(0));
-    let mut meta_parts: Vec<String> = Vec::new();
-    if let Some(type_line) = item.type_line.as_deref().map(|line| strip_poe_trade_markup(line).trim().to_string()) {
-        if !type_line.is_empty() && type_line != name {
-            meta_parts.push(type_line);
-        }
-    }
-    if let Some(ilvl) = item.item_level {
-        meta_parts.push(format!("ilvl {ilvl}"));
-    }
-    if let Some(seller) = listing
-        .listing
-        .account
-        .as_ref()
-        .and_then(|account| account.last_character_name.as_deref())
-        .map(str::trim)
-        .filter(|seller| !seller.is_empty())
-    {
-        meta_parts.push(seller.to_string());
-    }
-    if item.identified == Some(false) {
-        meta_parts.push("Unidentified".to_string());
-    }
-    if item.corrupted == Some(true) {
-        meta_parts.push("Corrupted".to_string());
-    }
-    let meta = meta_parts.join(" · ");
+    let data = ItemCardData::from_fetched(&listing.item);
+    let seller = listing.listing.seller().map(str::to_string);
     let price = listing.listing.display_price();
-    let properties = trade_property_rows(item.properties.as_deref());
-    let mod_groups = trade_mod_groups(item);
-    let whisper = listing
-        .listing
-        .whisper
-        .clone()
-        .filter(|w| !w.is_empty());
+    let whisper = listing.listing.whisper.clone().filter(|w| !w.is_empty());
     let copy_click = {
         let whisper = whisper.clone();
         move |_| {
@@ -647,66 +597,33 @@ pub fn TradeListingCard(
     let show_copy = whisper.is_some() && on_copy_whisper.is_some();
     rsx! {
         div { class: "po-panel listing-card",
-            div { class: "listing-card__head",
-                div { class: "listing-card__names",
-                    span { class: "listing-card__name", style: "color: {color};", "{name}" }
-                    if !meta.is_empty() {
-                        span { class: "listing-card__meta", "{meta}" }
+            ItemCard { data }
+            div { class: "listing-card__footer",
+                div { class: "listing-card__commerce",
+                    if let Some(seller) = seller {
+                        span { class: "listing-card__seller", "{seller}" }
                     }
+                    span { class: "listing-card__price", "{price}" }
                 }
-                span { class: "listing-card__price", "{price}" }
-            }
-            if !properties.is_empty() {
-                div { class: "po-well listing-card__props",
-                    for (index, property) in properties.iter().enumerate() {
-                        div { key: "{index}", class: "listing-card__prop",
-                            span { class: "listing-card__prop-label", "{property.label}" }
-                            span { class: "listing-card__prop-value", "{property.value}" }
+                div { class: "listing-card__actions",
+                    if show_copy {
+                        PoButton {
+                            kind: ButtonKind::Secondary,
+                            compact: true,
+                            onclick: copy_click,
+                            "Copy Whisper"
                         }
                     }
-                }
-            }
-            if !mod_groups.is_empty() {
-                div { class: "po-well listing-card__mods",
-                    for (group_index, group) in mod_groups.iter().enumerate() {
-                        if let Some(label) = group.label {
-                            div { key: "label-{group_index}", class: "listing-card__mod-group-label", "{label}" }
+                    if let Some(on_open_trade) = on_open_trade {
+                        PoButton {
+                            kind: ButtonKind::Secondary,
+                            compact: true,
+                            disabled: trade_busy,
+                            aria_label: Some("Open this listing's search on pathofexile2.com".to_string()),
+                            onclick: move |_| on_open_trade.call(()),
+                            Icon { name: Icons::Safari, size: 10 }
+                            "Trade"
                         }
-                        for (mod_index, line) in group.mods.iter().enumerate() {
-                            div { key: "{group_index}-{mod_index}", class: "listing-card__mod",
-                                PoDiamond {
-                                    size: 5.0,
-                                    filled: false,
-                                    stroke: 2.0,
-                                    class: "mod-row__bullet",
-                                    color: "var(--text-faint)".to_string(),
-                                }
-                                div { class: "listing-card__mod-text",
-                                    HighlightedModText { text: line.clone() }
-                                }
-                            }
-                        }
-                    }
-                }
-            }
-            div { class: "listing-card__actions",
-                if show_copy {
-                    PoButton {
-                        kind: ButtonKind::Secondary,
-                        compact: true,
-                        onclick: copy_click,
-                        "Copy Whisper"
-                    }
-                }
-                if let Some(on_open_trade) = on_open_trade {
-                    PoButton {
-                        kind: ButtonKind::Secondary,
-                        compact: true,
-                        disabled: trade_busy,
-                        aria_label: Some("Open this listing's search on pathofexile2.com".to_string()),
-                        onclick: move |_| on_open_trade.call(()),
-                        Icon { name: Icons::Safari, size: 10 }
-                        "Trade"
                     }
                 }
             }

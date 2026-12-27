@@ -65,7 +65,7 @@ wanted, build one without Finder automation:
 mkdir -p dist
 cp -R "target/release/bundle/macos/PoE2 Holder.app" "dist/PoE2 Holder.app"
 hdiutil create -volname "PoE2 Holder" -srcfolder "dist/PoE2 Holder.app" -ov -format UDZO \
-  "dist/PoE2 Holder_0.1.0_aarch64.dmg"
+  "dist/PoE2 Holder_0.5.1_arm64.dmg"
 ```
 
 Plain `cargo tauri build` additionally tries Tauri's DMG bundler, which drives Finder through

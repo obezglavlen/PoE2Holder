@@ -188,8 +188,8 @@ older JSON with only `gamePath`/`logPath`/`prefixPath` still deserialises (`conf
   `{ name, values: [[text, ...]], displayMode?, type? }`).
 - `selectedModIndices: number[] | null` — indices into `item.allMods()` (implicit, explicit,
   crafted, fractured, enchant, rune order). `null`/omitted = all mods.
-- `baseStats: BaseStatFilters` — `{ dps?, pdps?, edps?, ar?, ev?, es? }`, each a
-  `{ min?: number, max?: number }` range; omitted = unset.
+- `baseStats: BaseStatFilters` — `{ dps?, pdps?, edps?, ar?, ev?, es?, crit?, aps?, ward?,
+  block?, spirit? }`, each a `{ min?: number, max?: number }` range; omitted = unset.
 - `league: string`
 
 ### `PriceSummary` (returned by `price_check`)
@@ -237,6 +237,7 @@ older JSON with only `gamePath`/`logPath`/`prefixPath` still deserialises (`conf
     "properties": null, "requirements": null,
     "explicitMods": null, "implicitMods": null, "enchantMods": null, "craftedMods": null,
     "fracturedMods": null, "runeMods": null, "desecratedMods": null, "mutatedMods": null,
+    "modTiers": null,
     "sockets": null, "stackSize": null, "maxStackSize": null
   },
   "listing": {
@@ -252,6 +253,10 @@ older JSON with only `gamePath`/`logPath`/`prefixPath` still deserialises (`conf
   input). `properties`/`requirements` are `ItemProperty[]` = `{ name, values: string[][],
   displayMode?, type? }`. `sockets` are `ItemSocket[]` = `{ group?, sColour? }`.
 - `FetchedItem.itemLevel` and `FetchedItem.frameType` are JSON numbers (deserialised as `i64`).
+- `FetchedItem.modTiers` is a map keyed by API mod key (`"implicitMods"`, `"explicitMods"`,
+  `"craftedMods"`, ...); each value is an array aligned with that key's mod descriptions,
+  holding `Option<i32>` tiers (`null` when the listing carries no tier, e.g. legacy string
+  mods or untiered mods).
 - `FetchedListing` is accepted as a command argument for `listing_trade_url` and
   `live_search_listing_trade_url`; only `listing.account.name` (seller) and listing identity are
   used for the URL.

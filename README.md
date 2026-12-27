@@ -6,6 +6,23 @@ price check, item info, waystone analysis, trade search, live search and craft c
 This is the Rust port of the original SwiftUI app: a Tauri 2 shell with a Dioxus 0.7 (WASM) UI
 and all domain logic in plain Rust. The original Swift app is preserved on the `swift` branch.
 
+## Features
+
+- **Universal item card** — one rarity-tinted card shared by Price Check, Item Info, Item Check,
+  Trade results and Live Search entries. Shows DPS/pDPS/eDPS, Crit, APS, damage ranges,
+  defences, resistances and waystone Tier/Area, and omits empty sections.
+- **Price Check** — inline editable base stats and in-card modifier toggles; compact result rows
+  list extra mods with a seller/price footer, one-click whisper copy and the price-history chart.
+- **Trade search** — filtered searches documented in-game style; listing cards carry mod tier
+  badges parsed from the trade API, with Copy Whisper and per-listing Trade actions.
+- **Live Search** — watches the trade API for new listings; the POESESSID cookie lives in the
+  OS secret store (see below).
+- **Item Info / Item Check** — read-only clipboard item card, also available in floating panels
+  from global hotkeys.
+- **Waystones** — pasted waystone analysis with tier/area/quantity/rarity badges and
+  severity-rated risk flags.
+- **Craft** — recipe-matched craft checklists with step progress and cost estimate.
+
 ## Layout
 
 | Path | Crate | Role |
@@ -47,10 +64,11 @@ cargo tauri build --bundles app
 The ad-hoc signed (not notarized) app lands at `target/release/bundle/macos/PoE2 Holder.app`
 (ARM64 on Apple Silicon); copy it into `dist/` to distribute, and see `docs/BUILDING.md` for
 building a `.dmg` with `hdiutil` (Tauri's own DMG step drives Finder and can time out headless).
-CI: `.github/workflows/build-macos.yml` builds arm64 and x86_64 bundles and uploads
-`dist/*.dmg` as artifacts. On first launch, right-click → Open (or
-`xattr -dr com.apple.quarantine` on a copy downloaded from elsewhere) because the app is not
-notarized.
+CI: `.github/workflows/build-macos.yml` builds arm64 and x86_64 DMGs on each published GitHub
+Release, attaches them to the release (`PoE2.Holder_<version>_arm64.dmg`,
+`PoE2.Holder_<version>_x86_64.dmg`) and uploads them as workflow artifacts. On first launch,
+right-click → Open (or `xattr -dr com.apple.quarantine` on a copy downloaded from elsewhere)
+because the app is not notarized.
 
 ### Windows
 
@@ -60,9 +78,10 @@ Local build (PowerShell, from the repo root, after the prerequisites above):
 pwsh scripts/build-windows.ps1
 ```
 
-CI: `.github/workflows/build-windows.yml` builds on `windows-latest` and uploads the
-NSIS installer (`dist\*.exe`) as the `poe2holder-windows` artifact. A Windows build has not been
-run in this repository yet; the workflow is the way to produce it.
+CI: `.github/workflows/build-windows.yml` builds the NSIS installer on `windows-latest` for each
+published GitHub Release, attaches it to the release (`PoE2.Holder_<version>_x64-setup.exe`) and
+uploads it as the `poe2holder-windows` artifact. The Windows build is produced by CI; it has not
+been run locally here.
 
 ## Secret storage
 
@@ -93,5 +112,5 @@ on macOS, `%APPDATA%\Poe2Holder` on Windows.
 
 The Windows build uses the MSVC toolchain, ships with WebView2 and creates an NSIS `.exe`
 installer. The Windows platform layer (`src-tauri/src/platform/windows.rs`), Credential Manager
-storage and Windows install discovery compile for Windows but have not been run on real Windows
-hardware here.
+storage and Windows install discovery compile for Windows and pass the CI smoke build, but have
+not been exercised on real Windows hardware here.

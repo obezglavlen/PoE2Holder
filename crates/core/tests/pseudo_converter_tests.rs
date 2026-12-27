@@ -4,7 +4,7 @@ use regex::Regex;
 
 use poe2holder_core::item::Mod;
 use poe2holder_core::mod_matcher::{MatchResult, ModMatch, ModType};
-use poe2holder_core::pseudo::PseudoConverter;
+use poe2holder_core::pseudo::{resistance_totals, PseudoConverter, ResistanceTotals};
 
 fn numbers_in(text: &str) -> Vec<f64> {
     let re = Regex::new(r"-?\d+(?:\.\d+)?").unwrap();
@@ -148,6 +148,27 @@ fn test_resistances() {
         conversion.consumed_indices,
         [0, 1, 2].into_iter().collect()
     );
+}
+
+#[test]
+fn test_resistance_totals_include_all_resistances() {
+    let totals = resistance_totals([
+        "+20% to Fire Resistance",
+        "+10% to all Elemental Resistances",
+        "+5% to all Resistances",
+        "-15% to Cold Resistance",
+    ]);
+    assert_eq!(totals.fire, Some(35.0));
+    assert_eq!(totals.cold, Some(0.0));
+    assert_eq!(totals.lightning, Some(15.0));
+    assert_eq!(totals.chaos, Some(5.0));
+
+    let none = resistance_totals(["+10 to maximum Life", "Adds 5 to 10 Fire Damage"]);
+    assert_eq!(none, ResistanceTotals::default());
+
+    let negative = resistance_totals(["-10% to Cold Resistance"]);
+    assert_eq!(negative.cold, Some(-10.0));
+    assert_eq!(negative.fire, None);
 }
 
 #[test]

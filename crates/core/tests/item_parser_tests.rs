@@ -1,4 +1,4 @@
-use poe2holder_core::item::{ItemParser, Rarity};
+use poe2holder_core::item::{derive_property_stats, ItemParser, Rarity};
 use poe2holder_core::stat_templates::StatTemplates;
 use poe2holder_core::waystone::WaystoneAnalyzer;
 
@@ -103,6 +103,30 @@ Adds 14 to 33 Physical Damage
 }
 
 #[test]
+fn test_parse_damage_ranges_with_unicode_dashes_and_to() {
+    for range in ["19-35", "19–35", "19—35", "19−35", "19 to 35"] {
+        let text = format!(
+            r#"Rarity: Rare
+Test Blade
+Vaal Blade
+--------
+Physical Damage: {range}
+Elemental Damage: {range}
+Attacks per Second: 1.0
+Critical Hit Chance: 5%"#
+        );
+        let item = ItemParser::parse(&text).unwrap();
+        assert_eq!(item.physical_damage_min, Some(19), "{range}");
+        assert_eq!(item.physical_damage_max, Some(35), "{range}");
+        assert_eq!(item.elemental_damage_min, Some(19), "{range}");
+        assert_eq!(item.elemental_damage_max, Some(35), "{range}");
+        assert_eq!(item.physical_dps, Some(27.0), "{range}");
+        assert_eq!(item.elemental_dps, Some(27.0), "{range}");
+        assert_eq!(item.dps, Some(54.0), "{range}");
+    }
+}
+
+#[test]
 fn test_parse_waystone() {
     let text = r#"Waystone (Tier 11)
 --------
@@ -144,6 +168,77 @@ Adds 6 to 14 Physical Damage to Attacks (Tier: 4)
         .find(|m| m.text.contains("maximum Life"))
         .unwrap();
     assert_eq!(life_mod.tier, Some(2));
+}
+
+#[test]
+fn test_derive_property_stats_from_property_rows() {
+    let props: Vec<(String, Vec<Vec<String>>)> = vec![
+        (
+            "Physical Damage".into(),
+            vec![vec!["10-20".into(), "1".into()]],
+        ),
+        (
+            "Elemental Damage".into(),
+            vec![
+                vec!["5-10".into(), "1".into()],
+                vec!["2-4".into(), "1".into()],
+            ],
+        ),
+        (
+            "Attacks per Second".into(),
+            vec![vec!["1.5".into(), "1".into()]],
+        ),
+        ("Armour".into(), vec![vec!["487".into(), "1".into()]]),
+        ("Evasion Rating".into(), vec![vec!["96".into(), "1".into()]]),
+        ("Energy Shield".into(), vec![vec!["30".into(), "1".into()]]),
+        ("Runic Ward".into(), vec![vec!["12".into(), "1".into()]]),
+        ("Block Chance".into(), vec![vec!["25%".into(), "1".into()]]),
+        ("Spirit".into(), vec![vec!["100".into(), "1".into()]]),
+        (
+            "Critical Hit Chance".into(),
+            vec![vec!["5.5%".into(), "1".into()]],
+        ),
+        ("Waystone Tier".into(), vec![vec!["11".into(), "1".into()]]),
+        ("Area Level".into(), vec![vec!["75".into(), "1".into()]]),
+    ];
+    let derived = derive_property_stats(
+        props
+            .iter()
+            .map(|(name, values)| (name.as_str(), values.as_slice())),
+    );
+    assert_eq!(derived.physical_damage_min, Some(10));
+    assert_eq!(derived.physical_damage_max, Some(20));
+    assert_eq!(derived.elemental_damage_min, Some(7));
+    assert_eq!(derived.elemental_damage_max, Some(14));
+    assert_eq!(derived.physical_dps, Some(22.5));
+    assert_eq!(derived.elemental_dps, Some((7.0 + 14.0) / 2.0 * 1.5));
+    assert_eq!(derived.dps, Some((10.0 + 7.0 + 20.0 + 14.0) / 2.0 * 1.5));
+    assert_eq!(derived.armour, Some(487));
+    assert_eq!(derived.evasion, Some(96));
+    assert_eq!(derived.energy_shield, Some(30));
+    assert_eq!(derived.ward, Some(12));
+    assert_eq!(derived.block_chance, Some(25));
+    assert_eq!(derived.spirit, Some(100));
+    assert_eq!(derived.crit_chance, Some(5.5));
+    assert_eq!(derived.waystone_tier, Some(11));
+    assert_eq!(derived.waystone_area_level, Some(75));
+}
+
+#[test]
+fn test_derive_property_stats_zero_ranges_stay_zero() {
+    let props = vec![(
+        "Physical Damage".to_string(),
+        vec![vec!["0-0".to_string(), "1".to_string()]],
+    )];
+    let derived = derive_property_stats(
+        props
+            .iter()
+            .map(|(name, values)| (name.as_str(), values.as_slice())),
+    );
+    assert_eq!(derived.physical_damage_min, Some(0));
+    assert_eq!(derived.physical_damage_max, Some(0));
+    assert_eq!(derived.physical_dps, None);
+    assert_eq!(derived.dps, None);
 }
 
 #[test]

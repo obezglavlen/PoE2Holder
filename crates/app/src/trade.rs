@@ -1,6 +1,7 @@
 //! Trade API wire models, error type and client
 //! (port of the models and `TradeClient` actor in `Services/TradeClient.swift`).
 
+use std::collections::BTreeMap;
 use std::fmt;
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
@@ -127,29 +128,62 @@ pub struct FetchedItem {
     pub rune_mods: Option<Vec<String>>,
     pub desecrated_mods: Option<Vec<String>>,
     pub mutated_mods: Option<Vec<String>>,
+    /// Tier numbers per API mod key, aligned with the stored mod descriptions.
+    pub mod_tiers: Option<BTreeMap<String, Vec<Option<i32>>>>,
     pub sockets: Option<Vec<ItemSocket>>,
     pub stack_size: Option<i64>,
     pub max_stack_size: Option<i64>,
 }
 
-/// Live fetch mod entries are objects (`{"description": "..."}`); older fixtures use plain strings.
-fn mods_field(obj: &Map<String, Value>, key: &str) -> Option<Vec<String>> {
-    let entries = obj.get(key)?.as_array()?;
-    Some(
-        entries
-            .iter()
-            .map(|entry| match entry {
-                Value::String(s) => s.clone(),
-                Value::Object(o) => o
-                    .get("description")
-                    .and_then(Value::as_str)
-                    .unwrap_or("")
-                    .to_string(),
-                _ => String::new(),
-            })
-            .filter(|text| !text.is_empty())
-            .collect(),
-    )
+/// Parses an object-form mod entry's first `mods[].tier` (`"P1"`, `"S2"`, or a number).
+fn entry_tier(entry: &Value) -> Option<i32> {
+    let mods = entry.as_object()?.get("mods")?.as_array()?;
+    mods.iter().find_map(|modifier| {
+        let tier = modifier.as_object()?.get("tier")?;
+        match tier {
+            Value::Number(n) => n.as_i64().map(|value| value as i32),
+            Value::String(s) => s
+                .trim()
+                .trim_start_matches(|c: char| !c.is_ascii_digit())
+                .parse::<i32>()
+                .ok(),
+            _ => None,
+        }
+    })
+}
+
+/// Live fetch mod entries are objects (`{"description": "...", "mods": [...]}`); older fixtures
+/// use plain strings. Returns the non-empty descriptions and their aligned tiers (only when at
+/// least one entry carries a tier).
+fn mods_and_tiers(
+    obj: &Map<String, Value>,
+    key: &str,
+) -> (Option<Vec<String>>, Option<Vec<Option<i32>>>) {
+    let Some(entries) = obj.get(key).and_then(Value::as_array) else {
+        return (None, None);
+    };
+    let mut mods = Vec::new();
+    let mut tiers = Vec::new();
+    let mut any_tier = false;
+    for entry in entries {
+        let text = match entry {
+            Value::String(s) => s.clone(),
+            Value::Object(o) => o
+                .get("description")
+                .and_then(Value::as_str)
+                .unwrap_or("")
+                .to_string(),
+            _ => String::new(),
+        };
+        if text.is_empty() {
+            continue;
+        }
+        let tier = entry_tier(entry);
+        any_tier |= tier.is_some();
+        mods.push(text);
+        tiers.push(tier);
+    }
+    (Some(mods), any_tier.then_some(tiers))
 }
 
 fn int_value(value: &Value) -> Option<i64> {
@@ -179,7 +213,22 @@ impl<'de> Deserialize<'de> for FetchedItem {
             obj.get(key)
                 .and_then(|v| serde_json::from_value::<Vec<ItemProperty>>(v.clone()).ok())
         };
-        let mods = |key: &str| mods_field(obj, key);
+        let mut mod_tiers: BTreeMap<String, Vec<Option<i32>>> = BTreeMap::new();
+        let mut mods = |key: &str| {
+            let (texts, tiers) = mods_and_tiers(obj, key);
+            if let Some(tiers) = tiers {
+                mod_tiers.insert(key.to_string(), tiers);
+            }
+            texts
+        };
+        let explicit_mods = mods("explicitMods");
+        let implicit_mods = mods("implicitMods");
+        let enchant_mods = mods("enchantMods");
+        let crafted_mods = mods("craftedMods");
+        let fractured_mods = mods("fracturedMods");
+        let rune_mods = mods("runeMods");
+        let desecrated_mods = mods("desecratedMods");
+        let mutated_mods = mods("mutatedMods");
         Ok(FetchedItem {
             name: text("name"),
             type_line: text("typeLine"),
@@ -191,14 +240,15 @@ impl<'de> Deserialize<'de> for FetchedItem {
             frame_type: int("frameType"),
             properties: props("properties"),
             requirements: props("requirements"),
-            explicit_mods: mods("explicitMods"),
-            implicit_mods: mods("implicitMods"),
-            enchant_mods: mods("enchantMods"),
-            crafted_mods: mods("craftedMods"),
-            fractured_mods: mods("fracturedMods"),
-            rune_mods: mods("runeMods"),
-            desecrated_mods: mods("desecratedMods"),
-            mutated_mods: mods("mutatedMods"),
+            explicit_mods,
+            implicit_mods,
+            enchant_mods,
+            crafted_mods,
+            fractured_mods,
+            rune_mods,
+            desecrated_mods,
+            mutated_mods,
+            mod_tiers: (!mod_tiers.is_empty()).then_some(mod_tiers),
             sockets: obj.get("sockets").and_then(|v| {
                 serde_json::from_value::<Vec<ItemSocket>>(v.clone()).ok()
             }),
@@ -1073,12 +1123,70 @@ mod tests {
         assert_eq!(legacy.name.as_deref(), Some(""));
         assert_eq!(legacy.explicit_mods, Some(vec!["+5 to Strength".to_string()]));
         assert_eq!(legacy.implicit_mods, None);
-        assert_eq!(decoded.result[1].item.trade_display_name(), "Gold Ring");
-        assert_eq!(decoded.result[0].item.trade_display_name(), "Ventor's Gamble");
 
         // Property values coerce mixed number/string cells.
         let damage = &live.properties.as_ref().unwrap()[1];
         assert_eq!(damage.values, vec![vec!["27-51".to_string(), "1".to_string()]]);
+        // Object-form entries without `mods[].tier` and legacy string lists produce no tiers.
+        assert_eq!(live.mod_tiers, None);
+        assert_eq!(legacy.mod_tiers, None);
+    }
+
+    #[test]
+    fn fetch_result_parses_mod_tiers_from_mods_array() {
+        let json = r#"
+        {
+          "result": [
+            {
+              "id": "a",
+              "item": {
+                "name": "Test",
+                "explicitMods": [
+                  {
+                    "description": "+10 to maximum Life",
+                    "hash": "stat.explicit.stat_1",
+                    "mods": [{"name": "Hale", "tier": "P1", "level": 82, "magnitudes": []}]
+                  },
+                  {
+                    "description": "+25% to Fire Resistance",
+                    "mods": [{"name": "of the Kiln", "tier": "S2"}]
+                  },
+                  {
+                    "description": "+5 to Strength",
+                    "mods": [{"name": "of the Bear", "tier": "3"}]
+                  },
+                  {"description": "Untiered", "mods": []}
+                ],
+                "implicitMods": [{"description": "+5 to all Attributes"}],
+                "runeMods": ["legacy string mod"],
+                "craftedMods": [
+                  {"description": "Crafted", "mods": [{"tier": null}, {"tier": 4}]}
+                ]
+              },
+              "listing": {}
+            }
+          ]
+        }
+        "#;
+        let decoded: TradeFetchResult = serde_json::from_str(json).unwrap();
+        let item = &decoded.result[0].item;
+        assert_eq!(
+            item.explicit_mods,
+            Some(vec![
+                "+10 to maximum Life".to_string(),
+                "+25% to Fire Resistance".to_string(),
+                "+5 to Strength".to_string(),
+                "Untiered".to_string(),
+            ])
+        );
+        let tiers = item.mod_tiers.as_ref().expect("tier map");
+        assert_eq!(
+            tiers.get("explicitMods"),
+            Some(&vec![Some(1), Some(2), Some(3), None])
+        );
+        assert_eq!(tiers.get("craftedMods"), Some(&vec![Some(4)]));
+        assert!(!tiers.contains_key("implicitMods"));
+        assert!(!tiers.contains_key("runeMods"));
     }
 
     #[test]
@@ -1112,19 +1220,6 @@ mod tests {
         assert_eq!(
             decoded.result[0].item.implicit_mods,
             Some(vec!["implicit ok".to_string()])
-        );
-        assert_eq!(
-            decoded.result[0].item.trade_mod_groups(),
-            vec![
-                crate::trade_tab_query::TradeModGroup {
-                    label: Some("Implicit".into()),
-                    mods: vec!["implicit ok".into()],
-                },
-                crate::trade_tab_query::TradeModGroup {
-                    label: None,
-                    mods: vec!["ok".into(), "legacy".into()],
-                },
-            ]
         );
         assert_eq!(decoded.result[1].item.name.as_deref(), Some("Bad"));
         assert_eq!(decoded.result[1].item.explicit_mods, None);

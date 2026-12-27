@@ -4,12 +4,13 @@
 use std::collections::HashSet;
 
 use dioxus::prelude::*;
-use poe2holder_core::{Mod, ModType, ParsedItem, Rarity};
+use poe2holder_core::{parsed_item_derived, Mod, ModType, ParsedItem, Rarity};
 
 use crate::backend::{BaseStatFilters, RangeFilter};
-use crate::controls::{ButtonKind, PoButton, PoCheckbox, PoField};
-use crate::primitives::{OrnamentRule, PoDiamond, PoTierBadge, SectionRule};
-use crate::theme::{ARMOUR, ENERGY_SHIELD, THEME};
+use crate::controls::{ButtonKind, PoButton, PoCheckbox};
+use crate::item_card::{ItemCard, ItemCardData, ItemCardStat};
+use crate::primitives::{PoDiamond, PoTierBadge, SectionRule};
+use crate::theme::THEME;
 
 // MARK: - Shared helpers
 
@@ -48,6 +49,7 @@ pub fn relevant_base_stat_indices(item: Option<&ParsedItem>) -> Vec<usize> {
     let Some(item) = item else {
         return Vec::new();
     };
+    let item = parsed_item_derived(item);
     let mut indices: Vec<usize> = Vec::new();
     // Weapons: DPS, pDPS, eDPS
     if item.dps.is_some()
@@ -65,6 +67,21 @@ pub fn relevant_base_stat_indices(item: Option<&ParsedItem>) -> Vec<usize> {
     }
     if item.energy_shield.is_some() {
         indices.push(5);
+    }
+    if item.crit_chance.is_some() {
+        indices.push(6);
+    }
+    if item.attacks_per_second.is_some() {
+        indices.push(7);
+    }
+    if item.ward.is_some() {
+        indices.push(8);
+    }
+    if item.block_chance.is_some() {
+        indices.push(9);
+    }
+    if item.spirit.is_some() {
+        indices.push(10);
     }
     indices
 }
@@ -101,7 +118,9 @@ impl Default for BaseStatFilter {
 
 impl BaseStatFilter {
     /// Fixed row order, matching the trade API keys in [`BaseStatFilters`].
-    pub const LABELS: [&'static str; 6] = ["DPS", "pDPS", "eDPS", "Armour", "Evasion", "Energy Shield"];
+    pub const LABELS: [&'static str; 11] = [
+        "DPS", "pDPS", "eDPS", "Armour", "Evasion", "ES", "Crit", "APS", "Ward", "Block", "Spirit",
+    ];
 
     pub fn range(&self) -> Option<RangeFilter> {
         if !self.enabled {
@@ -123,17 +142,23 @@ impl BaseStatFilter {
         Some(RangeFilter { min: lo, max: hi })
     }
 
-    /// Pre-fill the 6 rows from the parsed item's derived stats (-10% / +10%), leaving
+    /// Pre-fill the 11 rows from the parsed item's derived stats (-10% / +10%), leaving
     /// missing stats blank. Min is `floor(v * 0.9)`, max is `ceil(v * 1.1)`.
     pub fn hydrated(from: Option<&ParsedItem>) -> Vec<BaseStatFilter> {
+        let derived = from.map(parsed_item_derived);
         let stat = |value: Option<i32>| value.map(|v| v as f64);
-        let values: [Option<f64>; 6] = [
-            from.and_then(|i| i.dps),
-            from.and_then(|i| i.physical_dps),
-            from.and_then(|i| i.elemental_dps),
-            stat(from.and_then(|i| i.armour)),
-            stat(from.and_then(|i| i.evasion)),
-            stat(from.and_then(|i| i.energy_shield)),
+        let values: [Option<f64>; 11] = [
+            derived.as_ref().and_then(|i| i.dps),
+            derived.as_ref().and_then(|i| i.physical_dps),
+            derived.as_ref().and_then(|i| i.elemental_dps),
+            stat(derived.as_ref().and_then(|i| i.armour)),
+            stat(derived.as_ref().and_then(|i| i.evasion)),
+            stat(derived.as_ref().and_then(|i| i.energy_shield)),
+            derived.as_ref().and_then(|i| i.crit_chance),
+            derived.as_ref().and_then(|i| i.attacks_per_second),
+            stat(derived.as_ref().and_then(|i| i.ward)),
+            stat(derived.as_ref().and_then(|i| i.block_chance)),
+            stat(derived.as_ref().and_then(|i| i.spirit)),
         ];
         Self::LABELS
             .iter()
@@ -152,7 +177,7 @@ impl BaseStatFilter {
 
 /// UI helpers on the wire [`BaseStatFilters`] DTO (inherent impls live in `poe2holder-api`).
 pub trait BaseStatFiltersExt {
-    /// Maps the 6 editable rows (DPS, pDPS, eDPS, Armour, Evasion, Energy Shield) to API filters.
+    /// Maps the 11 editable rows (in `BaseStatFilter::LABELS` order) to API filters.
     fn from_rows(rows: &[BaseStatFilter]) -> Self;
     fn is_empty(&self) -> bool;
 }
@@ -167,6 +192,11 @@ impl BaseStatFiltersExt for BaseStatFilters {
             ar: range(3),
             ev: range(4),
             es: range(5),
+            crit: range(6),
+            aps: range(7),
+            ward: range(8),
+            block: range(9),
+            spirit: range(10),
         }
     }
 
@@ -177,6 +207,11 @@ impl BaseStatFiltersExt for BaseStatFilters {
             && self.ar.is_none()
             && self.ev.is_none()
             && self.es.is_none()
+            && self.crit.is_none()
+            && self.aps.is_none()
+            && self.ward.is_none()
+            && self.block.is_none()
+            && self.spirit.is_none()
     }
 }
 
@@ -259,141 +294,14 @@ pub fn HighlightedModText(#[props(default)] text: String, #[props(default)] clas
 
 // MARK: - Item card
 
-struct LedgerStat {
-    label: &'static str,
-    value: String,
-    color: &'static str,
-}
-
-fn item_stats(item: &ParsedItem) -> Vec<LedgerStat> {
-    let mut list: Vec<LedgerStat> = Vec::new();
-    let mut push = |label: &'static str, value: String, color: &'static str| {
-        list.push(LedgerStat {
-            label,
-            value,
-            color,
-        });
-    };
-    if let Some(dps) = item.dps {
-        push("DPS", format!("{dps:.0}"), THEME.accent);
-    }
-    if let Some(physical) = item.physical_dps {
-        push("pDPS", format!("{physical:.0}"), THEME.accent);
-    }
-    if let Some(armour) = item.armour {
-        push("Armour", armour.to_string(), ARMOUR);
-    }
-    if let Some(evasion) = item.evasion {
-        push("Evasion", evasion.to_string(), THEME.success);
-    }
-    if let Some(es) = item.energy_shield {
-        push("ES", es.to_string(), ENERGY_SHIELD);
-    }
-    if let Some(ward) = item.ward {
-        push("Ward", ward.to_string(), THEME.magic);
-    }
-    if let Some(block) = item.block_chance {
-        push("Block", format!("{block}%"), THEME.magic);
-    }
-    if let Some(spirit) = item.spirit {
-        push("Spirit", spirit.to_string(), THEME.unique);
-    }
-    if let Some(tier) = item.waystone_tier {
-        push("Tier", tier.to_string(), THEME.accent);
-    }
-    if let Some(area) = item.waystone_area_level {
-        push("Area", area.to_string(), THEME.text_secondary);
-    }
-    list
-}
-
-/// PoE-style item tooltip: rarity-tinted header, meta line, ornament rule and ledger stat
-/// columns (`ItemCardView` + `RarityPanelModifier`).
-#[component]
-pub fn ItemCardView(item: ParsedItem, #[props(default)] compact: bool) -> Element {
-    let ink = rarity_color(item.rarity);
-    let compact_class = if compact { "rarity-panel--compact" } else { "" };
-
-    let mut meta_parts: Vec<(String, &'static str)> = Vec::new();
-    if let Some(ilvl) = item.item_level {
-        meta_parts.push((format!("iLvl {ilvl}"), THEME.text_secondary));
-    }
-    if let Some(quality) = item.quality {
-        if quality > 0 {
-            meta_parts.push((format!("Q +{quality}%"), THEME.text_secondary));
-        }
-    }
-    if item.corrupted {
-        meta_parts.push(("CORRUPTED".to_string(), THEME.danger));
-    }
-
-    let rows: Vec<Vec<LedgerStat>> = item_stats(&item)
-        .chunks(3)
-        .map(|chunk| {
-            chunk
-                .iter()
-                .map(|s| LedgerStat {
-                    label: s.label,
-                    value: s.value.clone(),
-                    color: s.color,
-                })
-                .collect()
-        })
-        .collect();
-
-    rsx! {
-        div {
-            class: "rarity-panel item-card {compact_class}",
-            style: "--rarity-ink: {ink};",
-            div { class: "item-card__name", "{item.name}" }
-            if item.base_type != item.name {
-                div { class: "item-card__base-type", "{item.base_type}" }
-            }
-            if !meta_parts.is_empty() {
-                div { class: "item-card__meta",
-                    for (index, (text, color)) in meta_parts.iter().enumerate() {
-                        if index > 0 {
-                            PoDiamond { size: 3.0, color: THEME.text_faint.to_string() }
-                        }
-                        span { style: "color: {color};", "{text}" }
-                    }
-                }
-            }
-            if !rows.is_empty() {
-                OrnamentRule {}
-                div { class: "item-card__stats",
-                    for (row_index, row) in rows.iter().enumerate() {
-                        div { key: "row-{row_index}", class: "item-card__stat-row",
-                            for (stat_index, stat) in row.iter().enumerate() {
-                                if stat_index > 0 {
-                                    span { class: "item-card__stat-divider" }
-                                }
-                                div { class: "item-card__stat",
-                                    span {
-                                        class: "item-card__stat-value",
-                                        style: "color: {stat.color};",
-                                        "{stat.value}"
-                                    }
-                                    span { class: "item-card__stat-label", "{stat.label}" }
-                                }
-                            }
-                        }
-                    }
-                }
-            }
-        }
-    }
-}
-
-/// Read-only item detail: item card, base stats and modifiers. Shared by Item Info and the
-/// check panel.
+/// Read-only item detail: the full item card (stats and all modifiers). Shared by Item Info
+/// and the check panel.
 #[component]
 pub fn ItemDetailsCard(item: ParsedItem, #[props(default)] compact: bool) -> Element {
     rsx! {
-        div { class: "item-details",
-            ItemCardView { item: item.clone(), compact }
-            BaseStatsReadOnlyView { item: item.clone() }
-            ModsReadOnlyView { item, selected_indices: None }
+        ItemCard {
+            data: ItemCardData::from_parsed(&item),
+            compact,
         }
     }
 }
@@ -560,58 +468,174 @@ pub fn ModsReadOnlyView(
 
 // MARK: - Base stat views (radius 8 cards)
 
-/// Editable min/max rows for the item's relevant base stats (`BaseStatsEditorView`).
+/// Filterable base-stat indices in the item card's display order (Phys/Elem Dmg are read-only).
+pub const BASE_STAT_DISPLAY_ORDER: [usize; 11] = [0, 1, 2, 6, 7, 3, 4, 5, 8, 9, 10];
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) enum BaseStatCell {
+    Editable { index: usize, label: &'static str, color: &'static str },
+    ReadOnly { label: String, value: String, color: &'static str },
+}
+
+/// Editor cells in card stat order: filterable base stats become editable min/max cells,
+/// all other card stats (damage ranges, resistances, waystone Tier/Area, properties) stay
+/// read-only. Indices absent from the card stats (e.g. stored bounds) are appended once in
+/// `BASE_STAT_DISPLAY_ORDER`.
+pub(crate) fn base_stat_cells_from_stats(
+    stats: &[ItemCardStat],
+    indices: &[usize],
+) -> Vec<BaseStatCell> {
+    let mut cells: Vec<BaseStatCell> = stats
+        .iter()
+        .map(|stat| {
+            let editable = BaseStatFilter::LABELS
+                .iter()
+                .position(|label| *label == stat.label)
+                .filter(|index| indices.contains(index));
+            match editable {
+                Some(index) => BaseStatCell::Editable {
+                    index,
+                    label: BaseStatFilter::LABELS[index],
+                    color: stat.color,
+                },
+                None => BaseStatCell::ReadOnly {
+                    label: stat.label.clone(),
+                    value: stat.value.clone(),
+                    color: stat.color,
+                },
+            }
+        })
+        .collect();
+    let mut emitted: HashSet<usize> = cells
+        .iter()
+        .filter_map(|cell| match cell {
+            BaseStatCell::Editable { index, .. } => Some(*index),
+            BaseStatCell::ReadOnly { .. } => None,
+        })
+        .collect();
+    for &index in &BASE_STAT_DISPLAY_ORDER {
+        if indices.contains(&index) && emitted.insert(index) {
+            cells.push(BaseStatCell::Editable {
+                index,
+                label: BaseStatFilter::LABELS[index],
+                color: THEME.accent,
+            });
+        }
+    }
+    cells
+}
+
+fn base_stat_cells(item: Option<&ParsedItem>, indices: &[usize]) -> Vec<BaseStatCell> {
+    let Some(item) = item else {
+        return Vec::new();
+    };
+    base_stat_cells_from_stats(&ItemCardData::from_parsed(item).stats, indices)
+}
+
+fn base_stat_cell_view(
+    cell: &BaseStatCell,
+    filters: &[BaseStatFilter],
+    on_change: EventHandler<(usize, String, String)>,
+) -> Element {
+    match cell {
+        BaseStatCell::ReadOnly {
+            label,
+            value,
+            color,
+        } => {
+            let color = *color;
+            rsx! {
+                div { class: "item-card__stat",
+                    span { class: "item-card__stat-value", style: "color: {color};", "{value}" }
+                    span { class: "item-card__stat-label", "{label}" }
+                }
+            }
+        }
+        BaseStatCell::Editable { index, label, color } => {
+            let index = *index;
+            let color = *color;
+            let row = filters.get(index).cloned().unwrap_or_default();
+            let min = row.min;
+            let max = row.max;
+            let max_for_min = max.clone();
+            let min_for_max = min.clone();
+            rsx! {
+                div { class: "item-card__stat",
+                    div { class: "item-card__stat-value item-card__stat-editor", style: "color: {color};",
+                        input {
+                            r#type: "text",
+                            class: "item-card__stat-input",
+                            inputmode: "decimal",
+                            placeholder: "Min",
+                            "aria-label": format!("{label} Min"),
+                            value: "{min}",
+                            oninput: move |event| {
+                                on_change.call((index, event.value(), max_for_min.clone()))
+                            },
+                        }
+                        span { class: "item-card__stat-range-sep", "–" }
+                        input {
+                            r#type: "text",
+                            class: "item-card__stat-input",
+                            inputmode: "decimal",
+                            placeholder: "Max",
+                            "aria-label": format!("{label} Max"),
+                            value: "{max}",
+                            oninput: move |event| {
+                                on_change.call((index, min_for_max.clone(), event.value()))
+                            },
+                        }
+                    }
+                    span { class: "item-card__stat-label", "{label}" }
+                }
+            }
+        }
+    }
+}
+
+/// Shared item-card stat grid; editable cells render inline borderless min/max inputs.
+pub(crate) fn base_stat_grid(
+    cells: &[BaseStatCell],
+    filters: &[BaseStatFilter],
+    on_change: EventHandler<(usize, String, String)>,
+) -> Element {
+    let rows: Vec<Vec<&BaseStatCell>> = cells
+        .chunks(3)
+        .map(|chunk| chunk.iter().collect())
+        .collect();
+    rsx! {
+        div { class: "item-card__stats",
+            for (row_index, row) in rows.iter().enumerate() {
+                div { key: "row-{row_index}", class: "item-card__stat-row",
+                    for (cell_index, cell) in row.iter().enumerate() {
+                        if cell_index > 0 {
+                            span { class: "item-card__stat-divider" }
+                        }
+                        {base_stat_cell_view(*cell, filters, on_change)}
+                    }
+                }
+            }
+        }
+    }
+}
+
+/// Editable base stats in the item-card stat grid: min/max cells for the item's filterable
+/// stats, plus read-only cells for the remaining card stats in card order.
 #[component]
 pub fn BaseStatsEditorView(
     filters: Vec<BaseStatFilter>,
     indices: Vec<usize>,
     on_change: EventHandler<(usize, String, String)>,
+    #[props(default)] item: Option<ParsedItem>,
 ) -> Element {
-    if indices.is_empty() {
+    let cells = base_stat_cells(item.as_ref(), &indices);
+    if cells.is_empty() {
         return rsx! {};
     }
-    let mut sorted = indices;
-    sorted.sort_unstable();
-    sorted.dedup();
-    let rows: Vec<Element> = sorted
-        .into_iter()
-        .filter(|index| *index < BaseStatFilter::LABELS.len())
-        .map(|index| {
-            let label = BaseStatFilter::LABELS[index];
-            let row = filters.get(index).cloned().unwrap_or_default();
-            let min = row.min.clone();
-            let max = row.max.clone();
-            let max_for_min = row.max.clone();
-            let min_for_max = row.min.clone();
-            rsx! {
-                div { key: "{index}", class: "base-stats__row",
-                    span { class: "base-stats__label", "{label}" }
-                    PoField {
-                        class: "base-stats__field",
-                        aria_label: format!("{label} Min"),
-                        placeholder: "Min",
-                        numeric: true,
-                        value: "{min}",
-                        oninput: move |value| on_change.call((index, value, max_for_min.clone())),
-                    }
-                    PoField {
-                        class: "base-stats__field",
-                        aria_label: format!("{label} Max"),
-                        placeholder: "Max",
-                        numeric: true,
-                        value: "{max}",
-                        oninput: move |value| on_change.call((index, min_for_max.clone(), value)),
-                    }
-                }
-            }
-        })
-        .collect();
     rsx! {
-        div { class: "base-stats",
+        div { class: "base-stats-editor",
             span { class: "base-stats__title", "Base stats" }
-            for row in rows {
-                {row}
-            }
+            {base_stat_grid(&cells, &filters, on_change)}
         }
     }
 }
@@ -641,29 +665,6 @@ pub fn BaseStatsCard(rows: Vec<(String, String)>) -> Element {
                 {node}
             }
         }
-    }
-}
-
-/// Read-only base stat values for the item's relevant stats (`BaseStatsReadOnlyView`).
-#[component]
-pub fn BaseStatsReadOnlyView(item: ParsedItem) -> Element {
-    let rows: Vec<(String, String)> = relevant_base_stat_indices(Some(&item))
-        .into_iter()
-        .filter_map(|index| {
-            let value = match index {
-                0 => item.dps.map(|v| format!("{v:.0}")),
-                1 => item.physical_dps.map(|v| format!("{v:.0}")),
-                2 => item.elemental_dps.map(|v| format!("{v:.0}")),
-                3 => item.armour.map(|v| v.to_string()),
-                4 => item.evasion.map(|v| v.to_string()),
-                5 => item.energy_shield.map(|v| v.to_string()),
-                _ => None,
-            }?;
-            Some((BaseStatFilter::LABELS[index].to_string(), value))
-        })
-        .collect();
-    rsx! {
-        BaseStatsCard { rows }
     }
 }
 
@@ -776,6 +777,7 @@ pub fn AccessibilityGuideView(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::theme::{ARMOUR, ENERGY_SHIELD};
 
     #[test]
     fn highlighted_mod_text_splits_numbers() {
@@ -900,7 +902,7 @@ mod tests {
 
         let mut aps_only = ParsedItem::new(Rarity::Rare, "Bow", "Bow");
         aps_only.attacks_per_second = Some(1.5);
-        assert_eq!(relevant_base_stat_indices(Some(&aps_only)), vec![0, 1, 2]);
+        assert_eq!(relevant_base_stat_indices(Some(&aps_only)), vec![0, 1, 2, 7]);
 
         let mut armour = ParsedItem::new(Rarity::Rare, "Plate", "Plate");
         armour.armour = Some(1000);
@@ -916,9 +918,23 @@ mod tests {
     }
 
     #[test]
+    fn relevant_base_stat_indices_include_crit_aps_ward_block_spirit() {
+        let mut item = ParsedItem::new(Rarity::Rare, "Plate", "Plate");
+        item.crit_chance = Some(5.0);
+        item.ward = Some(50);
+        item.block_chance = Some(20);
+        item.spirit = Some(100);
+        assert_eq!(relevant_base_stat_indices(Some(&item)), vec![6, 8, 9, 10]);
+
+        let mut weapon = ParsedItem::new(Rarity::Rare, "Bow", "Bow");
+        weapon.attacks_per_second = Some(1.2);
+        assert_eq!(relevant_base_stat_indices(Some(&weapon)), vec![0, 1, 2, 7]);
+    }
+
+    #[test]
     fn hydrated_rows_round_min_down_and_max_up() {
         let empty = BaseStatFilter::hydrated(None);
-        assert_eq!(empty.len(), 6);
+        assert_eq!(empty.len(), 11);
         assert!(empty.iter().all(|row| row == &BaseStatFilter::default()));
 
         let mut item = ParsedItem::new(Rarity::Rare, "Plate", "Plate");
@@ -926,7 +942,7 @@ mod tests {
         item.physical_dps = Some(123.4);
         item.armour = Some(487);
         let rows = BaseStatFilter::hydrated(Some(&item));
-        assert_eq!(rows.len(), 6);
+        assert_eq!(rows.len(), 11);
         assert_eq!(rows[0].min, "270");
         assert_eq!(rows[0].max, "330");
         // floor(111.06) = 111, ceil(135.74) = 136
@@ -938,7 +954,293 @@ mod tests {
         assert_eq!(rows[2], BaseStatFilter::default());
         assert_eq!(rows[4], BaseStatFilter::default());
         assert_eq!(rows[5], BaseStatFilter::default());
+        for row in &rows[6..] {
+            assert_eq!(row, &BaseStatFilter::default());
+        }
         assert!(rows[0].enabled);
+    }
+
+    #[test]
+    fn hydrated_rows_cover_crit_aps_ward_block_and_spirit() {
+        let mut item = ParsedItem::new(Rarity::Rare, "Plate", "Plate");
+        item.crit_chance = Some(6.5);
+        item.attacks_per_second = Some(1.5);
+        item.ward = Some(40);
+        item.block_chance = Some(30);
+        item.spirit = Some(80);
+        let rows = BaseStatFilter::hydrated(Some(&item));
+        assert_eq!(rows[6].min, "5");
+        assert_eq!(rows[6].max, "8");
+        assert_eq!(rows[7].min, "1");
+        assert_eq!(rows[7].max, "2");
+        assert_eq!(rows[8].min, "36");
+        assert_eq!(rows[8].max, "44");
+        assert_eq!(rows[9].min, "27");
+        assert_eq!(rows[9].max, "33");
+        assert_eq!(rows[10].min, "72");
+        assert_eq!(rows[10].max, "88");
+    }
+
+    #[test]
+    fn base_stat_display_order_drives_appended_editable_cells() {
+        let mut all = BASE_STAT_DISPLAY_ORDER.to_vec();
+        all.sort_unstable();
+        assert_eq!(all, (0..11).collect::<Vec<_>>());
+
+        let item = ParsedItem::new(Rarity::Normal, "Nothing", "Nothing");
+        let cells = base_stat_cells(Some(&item), &[10, 8, 0, 6, 0]);
+        let editable: Vec<(usize, &str)> = cells
+            .iter()
+            .filter_map(|cell| match cell {
+                BaseStatCell::Editable { index, label, .. } => Some((*index, *label)),
+                BaseStatCell::ReadOnly { .. } => None,
+            })
+            .collect();
+        assert_eq!(
+            editable,
+            vec![(0, "DPS"), (6, "Crit"), (8, "Ward"), (10, "Spirit")]
+        );
+    }
+
+    #[test]
+    fn base_stat_cells_include_stored_bounds_for_stats_absent_from_card() {
+        use crate::trade_query_editor::editable_base_stat_indices;
+
+        // Armour with Ar+ES plus a stored DPS bound.
+        let mut armour = ParsedItem::new(Rarity::Rare, "Plate", "Plate");
+        armour.armour = Some(1000);
+        armour.energy_shield = Some(100);
+        let mut rows = BaseStatFilter::hydrated(Some(&armour));
+        rows[0].min = "100".to_string();
+        let indices = editable_base_stat_indices(&armour, &rows);
+        assert_eq!(
+            base_stat_cells(Some(&armour), &indices),
+            vec![
+                BaseStatCell::Editable {
+                    index: 3,
+                    label: "Armour",
+                    color: ARMOUR,
+                },
+                BaseStatCell::Editable {
+                    index: 5,
+                    label: "ES",
+                    color: ENERGY_SHIELD,
+                },
+                BaseStatCell::Editable {
+                    index: 0,
+                    label: "DPS",
+                    color: THEME.accent,
+                },
+            ]
+        );
+
+        // Elemental-only weapon with a stored pDPS bound.
+        let mut weapon = ParsedItem::new(Rarity::Rare, "Test Blade", "Vaal Blade");
+        weapon.properties = vec![
+            poe2holder_core::ItemProperty {
+                name: "Elemental Damage".to_string(),
+                values: vec![vec!["5-10".to_string()]],
+                display_mode: None,
+                r#type: None,
+            },
+            poe2holder_core::ItemProperty {
+                name: "Attacks per Second".to_string(),
+                values: vec![vec!["2.0".to_string()]],
+                display_mode: None,
+                r#type: None,
+            },
+        ];
+        let mut rows = BaseStatFilter::hydrated(Some(&weapon));
+        rows[1].min = "20".to_string();
+        let indices = editable_base_stat_indices(&weapon, &rows);
+        assert_eq!(
+            base_stat_cells(Some(&weapon), &indices),
+            vec![
+                BaseStatCell::ReadOnly {
+                    label: "Elem Dmg".to_string(),
+                    value: "5–10".to_string(),
+                    color: THEME.accent,
+                },
+                BaseStatCell::Editable {
+                    index: 0,
+                    label: "DPS",
+                    color: THEME.accent,
+                },
+                BaseStatCell::Editable {
+                    index: 2,
+                    label: "eDPS",
+                    color: THEME.accent,
+                },
+                BaseStatCell::Editable {
+                    index: 7,
+                    label: "APS",
+                    color: THEME.text_primary,
+                },
+                BaseStatCell::Editable {
+                    index: 1,
+                    label: "pDPS",
+                    color: THEME.accent,
+                },
+            ]
+        );
+    }
+
+    #[test]
+    fn property_crit_chance_reaches_card_relevant_and_hydrated() {
+        let mut item = ParsedItem::new(Rarity::Rare, "Test Blade", "Vaal Blade");
+        item.properties = vec![poe2holder_core::ItemProperty {
+            name: "Critical Strike Chance".to_string(),
+            values: vec![vec!["6.5%".to_string()]],
+            display_mode: None,
+            r#type: None,
+        }];
+        assert!(item.crit_chance.is_none());
+        let card = ItemCardData::from_parsed(&item);
+        assert!(card
+            .stats
+            .iter()
+            .any(|stat| stat.label == "Crit" && stat.value == "6.5%"));
+        assert_eq!(relevant_base_stat_indices(Some(&item)), vec![6]);
+        let rows = BaseStatFilter::hydrated(Some(&item));
+        assert_eq!(rows[6].min, "5");
+        assert_eq!(rows[6].max, "8");
+    }
+
+    #[test]
+    fn base_stat_cells_follow_card_order_for_weapon() {
+        let mut weapon = ParsedItem::new(Rarity::Rare, "Test Blade", "Vaal Blade");
+        weapon.physical_damage_min = Some(10);
+        weapon.physical_damage_max = Some(20);
+        weapon.elemental_damage_min = Some(5);
+        weapon.elemental_damage_max = Some(10);
+        weapon.attacks_per_second = Some(2.0);
+        weapon.crit_chance = Some(6.5);
+        weapon.physical_dps = Some(30.0);
+        weapon.elemental_dps = Some(15.0);
+        weapon.dps = Some(45.0);
+        let indices = relevant_base_stat_indices(Some(&weapon));
+        let cells = base_stat_cells(Some(&weapon), &indices);
+        assert_eq!(
+            cells,
+            vec![
+                BaseStatCell::ReadOnly {
+                    label: "Phys Dmg".to_string(),
+                    value: "10–20".to_string(),
+                    color: THEME.text_primary,
+                },
+                BaseStatCell::ReadOnly {
+                    label: "Elem Dmg".to_string(),
+                    value: "5–10".to_string(),
+                    color: THEME.accent,
+                },
+                BaseStatCell::Editable {
+                    index: 0,
+                    label: "DPS",
+                    color: THEME.accent,
+                },
+                BaseStatCell::Editable {
+                    index: 1,
+                    label: "pDPS",
+                    color: THEME.accent,
+                },
+                BaseStatCell::Editable {
+                    index: 2,
+                    label: "eDPS",
+                    color: THEME.accent,
+                },
+                BaseStatCell::Editable {
+                    index: 6,
+                    label: "Crit",
+                    color: THEME.warning,
+                },
+                BaseStatCell::Editable {
+                    index: 7,
+                    label: "APS",
+                    color: THEME.text_primary,
+                },
+            ]
+        );
+    }
+
+    #[test]
+    fn base_stat_cells_from_stats_appends_missing_indices_without_duplicates() {
+        let mut waystone = ParsedItem::new(Rarity::Waystone, "Waystone (Tier 15)", "Waystone");
+        waystone.waystone_tier = Some(15);
+        waystone.waystone_area_level = Some(80);
+        let stats = ItemCardData::from_parsed(&waystone).stats;
+        let cells = base_stat_cells_from_stats(&stats, &[0, 3, 3, 0, 10, 10]);
+        assert_eq!(
+            cells,
+            vec![
+                BaseStatCell::ReadOnly {
+                    label: "Tier".to_string(),
+                    value: "15".to_string(),
+                    color: THEME.accent,
+                },
+                BaseStatCell::ReadOnly {
+                    label: "Area".to_string(),
+                    value: "80".to_string(),
+                    color: THEME.text_secondary,
+                },
+                BaseStatCell::Editable {
+                    index: 0,
+                    label: "DPS",
+                    color: THEME.accent,
+                },
+                BaseStatCell::Editable {
+                    index: 3,
+                    label: "Armour",
+                    color: THEME.accent,
+                },
+                BaseStatCell::Editable {
+                    index: 10,
+                    label: "Spirit",
+                    color: THEME.accent,
+                },
+            ]
+        );
+        // No index appears twice across all cells.
+        let mut seen: Vec<usize> = cells
+            .iter()
+            .filter_map(|cell| match cell {
+                BaseStatCell::Editable { index, .. } => Some(*index),
+                BaseStatCell::ReadOnly { .. } => None,
+            })
+            .collect();
+        let total = seen.len();
+        seen.sort_unstable();
+        seen.dedup();
+        assert_eq!(seen.len(), total);
+    }
+
+    #[test]
+    fn base_stat_cells_keep_waystone_tier_and_area_read_only() {
+        let mut waystone = ParsedItem::new(Rarity::Waystone, "Waystone (Tier 15)", "Waystone");
+        waystone.waystone_tier = Some(15);
+        waystone.waystone_area_level = Some(80);
+        let indices = relevant_base_stat_indices(Some(&waystone));
+        assert!(indices.is_empty());
+        let cells = base_stat_cells(Some(&waystone), &indices);
+        assert_eq!(
+            cells,
+            vec![
+                BaseStatCell::ReadOnly {
+                    label: "Tier".to_string(),
+                    value: "15".to_string(),
+                    color: THEME.accent,
+                },
+                BaseStatCell::ReadOnly {
+                    label: "Area".to_string(),
+                    value: "80".to_string(),
+                    color: THEME.text_secondary,
+                },
+            ]
+        );
+        assert!(!cells.iter().any(|cell| matches!(cell, BaseStatCell::Editable { .. })));
+
+        assert!(base_stat_cells(None, &[0, 1, 2]).is_empty());
+        let empty = ParsedItem::new(Rarity::Normal, "Nothing", "Nothing");
+        assert!(base_stat_cells(Some(&empty), &relevant_base_stat_indices(Some(&empty))).is_empty());
     }
 
     #[test]
@@ -951,6 +1253,24 @@ mod tests {
         assert!(filters.dps.is_none());
         assert!(!filters.is_empty());
         assert!(BaseStatFilters::from_rows(&BaseStatFilter::hydrated(None)).is_empty());
+
+        let mut all_rows = BaseStatFilter::hydrated(None);
+        for (index, row) in all_rows.iter_mut().enumerate() {
+            row.min = (index + 1).to_string();
+        }
+        let filters = BaseStatFilters::from_rows(&all_rows);
+        assert_eq!(filters.dps.as_ref().and_then(|r| r.min), Some(1.0));
+        assert_eq!(filters.pdps.as_ref().and_then(|r| r.min), Some(2.0));
+        assert_eq!(filters.edps.as_ref().and_then(|r| r.min), Some(3.0));
+        assert_eq!(filters.ar.as_ref().and_then(|r| r.min), Some(4.0));
+        assert_eq!(filters.ev.as_ref().and_then(|r| r.min), Some(5.0));
+        assert_eq!(filters.es.as_ref().and_then(|r| r.min), Some(6.0));
+        assert_eq!(filters.crit.as_ref().and_then(|r| r.min), Some(7.0));
+        assert_eq!(filters.aps.as_ref().and_then(|r| r.min), Some(8.0));
+        assert_eq!(filters.ward.as_ref().and_then(|r| r.min), Some(9.0));
+        assert_eq!(filters.block.as_ref().and_then(|r| r.min), Some(10.0));
+        assert_eq!(filters.spirit.as_ref().and_then(|r| r.min), Some(11.0));
+        assert!(!filters.is_empty());
 
         let invalid = [
             BaseStatFilter {

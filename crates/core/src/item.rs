@@ -958,7 +958,34 @@ fn clean_value(value: &str) -> String {
 
 // MARK: - Derived values
 
-fn calculate_derived(item: &mut ParsedItem) {
+/// Stats calculated from item property rows (shared by the clipboard parser and trade cards).
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct DerivedStats {
+    pub dps: Option<f64>,
+    pub physical_dps: Option<f64>,
+    pub elemental_dps: Option<f64>,
+    pub armour: Option<i32>,
+    pub evasion: Option<i32>,
+    pub energy_shield: Option<i32>,
+    pub block_chance: Option<i32>,
+    pub ward: Option<i32>,
+    pub spirit: Option<i32>,
+    pub attacks_per_second: Option<f64>,
+    pub crit_chance: Option<f64>,
+    pub physical_damage_min: Option<i32>,
+    pub physical_damage_max: Option<i32>,
+    pub elemental_damage_min: Option<i32>,
+    pub elemental_damage_max: Option<i32>,
+    pub waystone_tier: Option<i32>,
+    pub waystone_area_level: Option<i32>,
+}
+
+/// Derives combat/defence stats from `(property name, value rows)` pairs.
+pub fn derive_property_stats<'a, I>(properties: I) -> DerivedStats
+where
+    I: IntoIterator<Item = (&'a str, &'a [Vec<String>])>,
+{
+    let mut derived = DerivedStats::default();
     let mut phys_min: f64 = 0.0;
     let mut phys_max: f64 = 0.0;
     let mut elem_min: f64 = 0.0;
@@ -966,14 +993,13 @@ fn calculate_derived(item: &mut ParsedItem) {
     let mut chaos_min: f64 = 0.0;
     let mut chaos_max: f64 = 0.0;
 
-    for prop in &item.properties {
-        let value = prop
-            .values
+    for (name, values) in properties {
+        let value = values
             .first()
             .and_then(|v| v.first())
             .map(|s| s.as_str())
             .unwrap_or("");
-        match prop.name.to_lowercase().as_str() {
+        match name.trim().to_lowercase().as_str() {
             "physical damage" => {
                 if let Some((min, max)) = parse_damage_range(value) {
                     phys_min = min;
@@ -981,7 +1007,7 @@ fn calculate_derived(item: &mut ParsedItem) {
                 }
             }
             "elemental damage" => {
-                for part in &prop.values {
+                for part in values {
                     let part_value = part.first().map(|s| s.as_str()).unwrap_or("");
                     if let Some((min, max)) = parse_damage_range(part_value) {
                         elem_min += min;
@@ -1014,45 +1040,144 @@ fn calculate_derived(item: &mut ParsedItem) {
                 }
             }
             "attacks per second" => {
-                item.attacks_per_second = Some(parse_single_value(value));
+                derived.attacks_per_second = Some(parse_single_value(value));
             }
-            "critical hit chance" if item.rarity != Rarity::Waystone => {
-                item.crit_chance = Some(parse_single_value(value));
+            "critical hit chance" | "critical strike chance" => {
+                derived.crit_chance = Some(parse_single_value(value));
             }
-            "armour" => item.armour = Some(parse_single_value(value) as i32),
-            "evasion rating" | "evasion" => item.evasion = Some(parse_single_value(value) as i32),
-            "energy shield" => item.energy_shield = Some(parse_single_value(value) as i32),
-            "runic ward" | "ward" => item.ward = Some(parse_single_value(value) as i32),
+            "armour" => derived.armour = Some(parse_single_value(value) as i32),
+            "evasion rating" | "evasion" => {
+                derived.evasion = Some(parse_single_value(value) as i32)
+            }
+            "energy shield" => derived.energy_shield = Some(parse_single_value(value) as i32),
+            "runic ward" | "ward" => derived.ward = Some(parse_single_value(value) as i32),
             "block chance" | "chance to block" => {
-                item.block_chance = Some(parse_single_value(value) as i32)
+                derived.block_chance = Some(parse_single_value(value) as i32)
             }
-            "spirit" => item.spirit = Some(parse_single_value(value) as i32),
+            "spirit" => derived.spirit = Some(parse_single_value(value) as i32),
+            "waystone tier" => derived.waystone_tier = Some(parse_single_value(value) as i32),
+            "area level" => derived.waystone_area_level = Some(parse_single_value(value) as i32),
             _ => {}
         }
     }
 
-    item.physical_damage_min = Some(phys_min as i32);
-    item.physical_damage_max = Some(phys_max as i32);
-    item.elemental_damage_min = Some(elem_min as i32);
-    item.elemental_damage_max = Some(elem_max as i32);
+    derived.physical_damage_min = Some(phys_min as i32);
+    derived.physical_damage_max = Some(phys_max as i32);
+    derived.elemental_damage_min = Some(elem_min as i32);
+    derived.elemental_damage_max = Some(elem_max as i32);
 
-    let aps = item.attacks_per_second.unwrap_or(1.0);
+    let aps = derived.attacks_per_second.unwrap_or(1.0);
 
     if phys_max > 0.0 {
-        item.physical_dps = Some((phys_min + phys_max) / 2.0 * aps);
+        derived.physical_dps = Some((phys_min + phys_max) / 2.0 * aps);
     }
     if elem_max > 0.0 {
-        item.elemental_dps = Some((elem_min + elem_max) / 2.0 * aps);
+        derived.elemental_dps = Some((elem_min + elem_max) / 2.0 * aps);
     }
     let total_min = phys_min + elem_min + chaos_min;
     let total_max = phys_max + elem_max + chaos_max;
-    if total_max > 0.0 && item.attacks_per_second.is_some() {
-        item.dps = Some((total_min + total_max) / 2.0 * aps);
+    if total_max > 0.0 && derived.attacks_per_second.is_some() {
+        derived.dps = Some((total_min + total_max) / 2.0 * aps);
+    }
+    derived
+}
+
+/// Merged derived stats for a parsed item: property-derived values with parsed fields
+/// winning where set. Parser zero-filled damage ranges count as absent, and waystones
+/// ignore property crit chance like the parser.
+pub fn parsed_item_derived(item: &ParsedItem) -> DerivedStats {
+    let property_derived = derive_property_stats(
+        item.properties
+            .iter()
+            .map(|property| (property.name.as_str(), property.values.as_slice())),
+    );
+    let range = |lo: Option<i32>,
+                 hi: Option<i32>,
+                 fallback_lo: Option<i32>,
+                 fallback_hi: Option<i32>| {
+        if hi.unwrap_or(0) > 0 {
+            (lo, hi)
+        } else if fallback_hi.unwrap_or(0) > 0 {
+            (fallback_lo, fallback_hi)
+        } else {
+            (lo.or(fallback_lo), hi.or(fallback_hi))
+        }
+    };
+    let (physical_damage_min, physical_damage_max) = range(
+        item.physical_damage_min,
+        item.physical_damage_max,
+        property_derived.physical_damage_min,
+        property_derived.physical_damage_max,
+    );
+    let (elemental_damage_min, elemental_damage_max) = range(
+        item.elemental_damage_min,
+        item.elemental_damage_max,
+        property_derived.elemental_damage_min,
+        property_derived.elemental_damage_max,
+    );
+    DerivedStats {
+        dps: item.dps.or(property_derived.dps),
+        physical_dps: item.physical_dps.or(property_derived.physical_dps),
+        elemental_dps: item.elemental_dps.or(property_derived.elemental_dps),
+        armour: item.armour.or(property_derived.armour),
+        evasion: item.evasion.or(property_derived.evasion),
+        energy_shield: item.energy_shield.or(property_derived.energy_shield),
+        block_chance: item.block_chance.or(property_derived.block_chance),
+        ward: item.ward.or(property_derived.ward),
+        spirit: item.spirit.or(property_derived.spirit),
+        attacks_per_second: item
+            .attacks_per_second
+            .or(property_derived.attacks_per_second),
+        crit_chance: if item.rarity == Rarity::Waystone {
+            item.crit_chance
+        } else {
+            item.crit_chance.or(property_derived.crit_chance)
+        },
+        physical_damage_min,
+        physical_damage_max,
+        elemental_damage_min,
+        elemental_damage_max,
+        waystone_tier: item.waystone_tier.or(property_derived.waystone_tier),
+        waystone_area_level: item
+            .waystone_area_level
+            .or(property_derived.waystone_area_level),
     }
 }
 
+fn calculate_derived(item: &mut ParsedItem) {
+    let derived = derive_property_stats(
+        item.properties
+            .iter()
+            .map(|prop| (prop.name.as_str(), prop.values.as_slice())),
+    );
+    item.attacks_per_second = derived.attacks_per_second;
+    if item.rarity != Rarity::Waystone {
+        item.crit_chance = derived.crit_chance;
+    }
+    item.armour = derived.armour;
+    item.evasion = derived.evasion;
+    item.energy_shield = derived.energy_shield;
+    item.block_chance = derived.block_chance;
+    item.ward = derived.ward;
+    item.spirit = derived.spirit;
+    item.physical_damage_min = derived.physical_damage_min;
+    item.physical_damage_max = derived.physical_damage_max;
+    item.elemental_damage_min = derived.elemental_damage_min;
+    item.elemental_damage_max = derived.elemental_damage_max;
+    item.physical_dps = derived.physical_dps;
+    item.elemental_dps = derived.elemental_dps;
+    item.dps = derived.dps;
+    item.waystone_tier = derived.waystone_tier.or(item.waystone_tier);
+    item.waystone_area_level = derived.waystone_area_level.or(item.waystone_area_level);
+}
+
 fn parse_damage_range(text: &str) -> Option<(f64, f64)> {
-    let parts: Vec<&str> = text.split('-').collect();
+    let parts: Vec<&str> = if text.contains(" to ") {
+        text.split(" to ").collect()
+    } else {
+        text.split(|c| matches!(c, '-' | '\u{2013}' | '\u{2014}' | '\u{2212}'))
+            .collect()
+    };
     if parts.len() != 2 {
         return None;
     }

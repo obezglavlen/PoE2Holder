@@ -17,9 +17,10 @@ use crate::backend::{
 use crate::commerce::TradeListingCard;
 use crate::controls::{ButtonKind, PoButton, PoModal, PoSelect};
 use crate::icons::{Icon, Icons};
+use crate::item_card::{ItemCard, ItemCardData};
 use crate::item_kit::{
     requires_mod_selection, BaseStatFiltersExt, BaseStatsCard, BaseStatsEditorView,
-    HighlightedModText, ItemCardView, ModsListView, ModsReadOnlyView, PoEmptyState, PoErrorBanner,
+    HighlightedModText, ModsListView, ModsReadOnlyView, PoEmptyState, PoErrorBanner,
 };
 use crate::primitives::PoActivity;
 use crate::primitives::{PoDiamond, SectionRule};
@@ -503,9 +504,14 @@ fn LiveSearchEntryCard(
         rsx! {}
     };
 
+    let mut card_data = ItemCardData::from_parsed(&entry.config.display_item());
+    card_data.mods.clear();
     rsx! {
         div { class: "po-panel live-search__card",
-            ItemCardView { item: entry.config.display_item(), compact: true }
+            ItemCard {
+                data: card_data,
+                compact: true,
+            }
             div { class: "live-search__actions",
                 if can_edit {
                     PoButton {
@@ -972,6 +978,7 @@ fn LiveSearchItemEditView(
                 BaseStatsEditorView {
                     filters: base_stat_filters(),
                     indices: base_indices(),
+                    item: Some(config.item.clone()),
                     on_change: on_base_change,
                 }
             }

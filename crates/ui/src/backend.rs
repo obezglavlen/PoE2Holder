@@ -65,30 +65,6 @@ impl PricedResultExt for PricedResult {
     }
 }
 
-pub trait FetchedItemExt {
-    fn display_name(&self) -> String;
-    /// Implicit then explicit mod lines (display order).
-    fn mod_lines(&self) -> impl Iterator<Item = &str>;
-}
-
-impl FetchedItemExt for FetchedItem {
-    fn display_name(&self) -> String {
-        self.name
-            .clone()
-            .or_else(|| self.type_line.clone())
-            .or_else(|| self.base_type.clone())
-            .unwrap_or_else(|| "Unknown".to_string())
-    }
-
-    fn mod_lines(&self) -> impl Iterator<Item = &str> {
-        self.implicit_mods
-            .iter()
-            .flatten()
-            .chain(self.explicit_mods.iter().flatten())
-            .map(String::as_str)
-    }
-}
-
 pub trait ListingInfoExt {
     /// Mirrors `FetchedListing.displayPrice` (`"12 divine"` / `"1.5 divine"` / `"No price"`).
     fn display_price(&self) -> String;

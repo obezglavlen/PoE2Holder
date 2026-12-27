@@ -10,9 +10,15 @@ pub mod waystone;
 
 pub use craft::{CraftCostEstimate, CraftPlan, CraftRecipe, CraftStep};
 pub use hotkey::{HotkeyAction, HotkeySettings};
-pub use item::{ItemParser, ItemProperty, Mod, ParsedItem, Rarity};
+pub use item::{
+    derive_property_stats, parsed_item_derived, DerivedStats, ItemParser, ItemProperty, Mod,
+    ParsedItem, Rarity,
+};
 pub use mod_matcher::{MatchResult, ModMatch, ModMatcher, ModType, StatEntry};
-pub use pseudo::{PseudoConversion, PseudoConverter, StatCondition, ValueRange};
+pub use pseudo::{
+    resistance_totals, PseudoConversion, PseudoConverter, ResistanceTotals, StatCondition,
+    ValueRange,
+};
 pub use stat_templates::StatTemplates;
 pub use waystone::{
     JuiceLevel, RiskLevel, Severity, WaystoneAnalysis, WaystoneAnalyzer, WaystoneModFlag,

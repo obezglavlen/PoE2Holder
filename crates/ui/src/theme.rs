@@ -107,9 +107,9 @@ pub fn tier_color(tier: i32) -> &'static str {
 // Inline ink literals from DesignSystem.swift / ItemComponents.swift.
 /// `PoButtonBody` disabled primary fill (`Color(hex: "2A231B")`).
 pub const GOLD_FILL_DISABLED: &str = "#2A231B";
-/// `ItemCardView` Armour stat ink (`Color(hex: "D08A5A")`).
+/// `ItemCard` Armour stat ink (`Color(hex: "D08A5A")`).
 pub const ARMOUR: &str = "#D08A5A";
-/// `ItemCardView` Energy Shield stat ink (`Color(hex: "7FB7C9")`).
+/// `ItemCard` Energy Shield stat ink (`Color(hex: "7FB7C9")`).
 pub const ENERGY_SHIELD: &str = "#7FB7C9";
 
 /// Bundled Alegreya stack with the system serif fallback from `PoFont`.

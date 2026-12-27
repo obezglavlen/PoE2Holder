@@ -325,7 +325,7 @@ pub fn MainWindow(#[props(default)] backend: BackendHandle) -> Element {
 
 /// Custom 32px title bar: brand mark on the left, Settings/Done + minimise/close on the right.
 #[component]
-pub fn AppHeader(shows_settings: bool, on_toggle_settings: EventHandler<()>) -> Element {
+pub fn AppHeader(shows_settings: bool, on_toggle_settings: EventHandler<()>, backend: BackendHandle) -> Element {
     let settings_label = if shows_settings { "Done" } else { "Settings" };
     let settings_help = if shows_settings { "Close settings" } else { "Settings" };
     rsx! {
@@ -337,6 +337,17 @@ pub fn AppHeader(shows_settings: bool, on_toggle_settings: EventHandler<()>) -> 
                 span { class: "app-header__title", "data-tauri-drag-region": "true", "POE2HOLDER" }
             }
             span { class: "app-header__spacer", "data-tauri-drag-region": "true" }
+            button {
+                r#type: "button",
+                class: "app-header__button app-header__button--label",
+                title: "Support Poe2Holder on Donatello",
+                "aria-label": "Donate on Donatello",
+                onclick: move |_| {
+                    let backend = backend.clone();
+                    spawn(async move { backend.0.open_external("https://donatello.to/obezglavlen".to_owned()).await; });
+                },
+                "Donate"
+            }
             button {
                 r#type: "button",
                 class: "app-header__button app-header__button--label",
@@ -483,6 +494,7 @@ pub fn ContentView(
             AppHeader {
                 shows_settings: settings_state.shows_settings,
                 on_toggle_settings,
+                backend: backend.clone(),
             }
             div { class: "app-shell__body",
                 // Main layer: always mounted so tab state survives Settings visits.

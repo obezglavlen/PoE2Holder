@@ -62,7 +62,7 @@ impl Default for Settings {
             waystone_check_hotkey_key: None,
             waystone_check_hotkey_modifiers: 0,
             is_setup_complete: false,
-            auto_copy_enabled: !cfg!(target_os = "windows"),
+            auto_copy_enabled: true,
             price_history_currency: "divine".into(),
             has_poesessid: false,
         }
@@ -198,7 +198,7 @@ impl DataStore {
     }
 
     pub fn auto_copy_enabled(&self) -> bool {
-        !cfg!(target_os = "windows") && self.read(|s| s.auto_copy_enabled)
+        self.read(|s| s.auto_copy_enabled)
     }
 
     pub fn set_auto_copy_enabled(&self, value: bool) -> Result<(), String> {

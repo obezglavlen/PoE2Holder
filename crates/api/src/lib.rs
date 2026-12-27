@@ -25,6 +25,7 @@ pub struct AppState {
     pub leagues: Vec<String>,
     pub auto_copy_enabled: bool,
     pub auto_copy_supported: bool,
+    pub is_windows: bool,
     pub hotkey_errors: HashMap<String, String>,
     pub accessibility_trusted: bool,
     pub hotkey: HotkeySettings,
@@ -46,8 +47,9 @@ impl Default for AppState {
             prefix_path: None,
             league: "Standard".to_string(),
             leagues: vec!["Standard".to_string(), "Hardcore".to_string()],
-            auto_copy_enabled: !cfg!(target_os = "windows"),
-            auto_copy_supported: !cfg!(target_os = "windows"),
+            auto_copy_enabled: true,
+            auto_copy_supported: true,
+            is_windows: cfg!(target_os = "windows"),
             hotkey_errors: HashMap::new(),
             accessibility_trusted: false,
             hotkey: HotkeySettings::default(),
@@ -665,6 +667,7 @@ mod tests {
             "gamePath",
             "autoCopyEnabled",
             "autoCopySupported",
+            "isWindows",
             "hotkeyErrors",
             "accessibilityTrusted",
             "hotkey",
@@ -682,7 +685,8 @@ mod tests {
 
     #[test]
     fn price_check_payload_accepts_null_and_omitted_selected_mods() {
-        let item = serde_json::to_string(&ParsedItem::new(Rarity::Rare, "Ring", "Gold Ring")).unwrap();
+        let item =
+            serde_json::to_string(&ParsedItem::new(Rarity::Rare, "Ring", "Gold Ring")).unwrap();
         let omitted: PriceCheckPayload = serde_json::from_str(&format!(
             r#"{{"item":{item},"baseStats":{{"dps":{{"min":10.0}}}},"league":"Standard"}}"#
         ))
@@ -705,7 +709,10 @@ mod tests {
         let value = serde_json::to_value(&summary).unwrap();
         assert_eq!(value["currencyLabel"], "Divine");
         assert_eq!(value["results"][0]["listing"]["item"]["frameType"], 2);
-        assert_eq!(value["results"][0]["listing"]["listing"]["price"]["amount"], 2.0);
+        assert_eq!(
+            value["results"][0]["listing"]["listing"]["price"]["amount"],
+            2.0
+        );
     }
 
     #[test]
@@ -715,7 +722,10 @@ mod tests {
         )
         .unwrap();
         assert_eq!(legacy.game_path, "/games/PoE2");
-        assert_eq!(legacy.log_path.as_deref(), Some("/games/PoE2/logs/Client.txt"));
+        assert_eq!(
+            legacy.log_path.as_deref(),
+            Some("/games/PoE2/logs/Client.txt")
+        );
         assert_eq!(legacy.prefix_path.as_deref(), Some("/prefix"));
         assert!(legacy.config_path.is_none());
         assert_eq!(legacy.executable, "");
@@ -767,9 +777,14 @@ mod tests {
         .unwrap();
         let value = serde_json::to_value(&query).unwrap();
         assert_eq!(value["query"]["type"], "Gold Ring");
-        assert!(value["query"]["stats"][0]["filters"][0]["value"].get("max").is_none());
+        assert!(value["query"]["stats"][0]["filters"][0]["value"]
+            .get("max")
+            .is_none());
         assert!(value["query"].get("name").is_none());
-        assert_eq!(value["query"]["filters"]["type_filters"]["filters"]["rarity"]["option"], "rare");
+        assert_eq!(
+            value["query"]["filters"]["type_filters"]["filters"]["rarity"]["option"],
+            "rare"
+        );
     }
 
     #[test]

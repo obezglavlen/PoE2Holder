@@ -35,6 +35,22 @@ impl HotkeySettings {
         HotkeySettings::new("w", 1_048_576 | 524_288)
     }
 
+    pub fn display_for_windows(&self) -> String {
+        let mut parts = Vec::new();
+        for (flag, label) in [
+            (524_288, "Ctrl"),
+            (1_048_576, "Alt"),
+            (262_144, "Win"),
+            (131_072, "Shift"),
+        ] {
+            if self.modifiers & flag != 0 {
+                parts.push(label.to_string());
+            }
+        }
+        parts.push(self.key.to_uppercase());
+        parts.join("+")
+    }
+
     pub fn display_string(&self) -> String {
         let mut parts: Vec<String> = Vec::new();
         if self.modifiers & 1_048_576 != 0 {

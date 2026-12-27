@@ -132,6 +132,7 @@ directly. Core types whose JSON already matches this contract (`ParsedItem`, `Ra
   "leagues": ["Standard", "Hardcore"],
   "autoCopyEnabled": true,
   "autoCopySupported": true,
+  "isWindows": false,
   "hotkeyErrors": {},
   "accessibilityTrusted": false,
   "hotkey": { "key": "d", "modifiers": 1572864 },
@@ -417,8 +418,8 @@ or `config` = `{ "item": { /* ItemSearchConfig */ } }`.
 - When auto-copy is enabled and Accessibility permission is missing, the hotkey emits the panel
   payload with `needsAccessibilityPermission: true`, `item: null`, `error: null` (and opens the
   Accessibility prompt/settings).
-- **Windows** uses the current clipboard regardless of saved auto-copy preferences. Copy the item
-  in-game before pressing a hotkey. `autoCopySupported` and `autoCopyEnabled` are both false.
+- **Windows** supports auto-copy with Ctrl+Alt+C, or reads the existing clipboard when auto-copy
+  is disabled. The game and Poe2Holder must run at compatible privilege levels.
   Manual selection accepts folders containing `PathOfExileSteam.exe`, `PathOfExile2.exe` or `PathOfExile2_x64.exe` and
   derives `logs/Client.txt`. Automatic discovery still returns an empty list.
 - **macOS panels** are converted to non-activating `NSPanel`s via `tauri-nspanel`

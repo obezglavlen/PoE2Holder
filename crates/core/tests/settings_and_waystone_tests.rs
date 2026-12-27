@@ -72,3 +72,16 @@ fn test_hotkey_action_cases() {
     assert_eq!(HotkeyAction::ItemCheck.raw_value(), 3);
     assert_eq!(HotkeyAction::WaystoneCheck.raw_value(), 4);
 }
+
+#[test]
+fn windows_hotkeys_show_windows_modifier_names() {
+    assert_eq!(
+        HotkeySettings::default().display_for_windows(),
+        "Ctrl+Alt+D"
+    );
+    assert_eq!(
+        HotkeySettings::new("a", 1_048_576 | 524_288 | 262_144 | 131_072).display_for_windows(),
+        "Ctrl+Alt+Win+Shift+A"
+    );
+    assert_eq!(HotkeySettings::new("z", 0).display_for_windows(), "Z");
+}

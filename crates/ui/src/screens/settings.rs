@@ -25,7 +25,13 @@ const MOD_COMMAND: i64 = 262_144;
 const MOD_SHIFT: i64 = 131_072;
 
 /// `HotkeyEditor.currentSettings`: modifier flags → `HotkeySettings`.
-fn build_hotkey(key: &str, option: bool, control: bool, command: bool, shift: bool) -> HotkeySettings {
+fn build_hotkey(
+    key: &str,
+    option: bool,
+    control: bool,
+    command: bool,
+    shift: bool,
+) -> HotkeySettings {
     let mut modifiers = 0;
     if option {
         modifiers |= MOD_OPTION;
@@ -564,7 +570,8 @@ pub fn SettingsView(
     #[props(default)] backend: BackendHandle,
     #[props(default)] initial_section: String,
     /// Controlled section id from the shell (so `app:open-settings` can switch it while mounted).
-    #[props(default)] section: Option<String>,
+    #[props(default)]
+    section: Option<String>,
     #[props(default)] on_section_change: Option<EventHandler<String>>,
 ) -> Element {
     let initial = match initial_section.as_str() {
@@ -1087,6 +1094,7 @@ pub fn HotkeySettingsView(#[props(default)] backend: BackendHandle) -> Element {
     let mut item_check_hotkey = use_signal(HotkeySettings::item_check);
     let mut waystone_check_hotkey = use_signal(HotkeySettings::waystone_check);
     let mut auto_copy_supported = use_signal(|| true);
+    let mut is_windows = use_signal(|| false);
     let mut errors = use_signal(std::collections::HashMap::<String, String>::new);
     let mut saving = use_signal(|| false);
     let mut auto_copy = use_signal(|| true);
@@ -1110,6 +1118,7 @@ pub fn HotkeySettingsView(#[props(default)] backend: BackendHandle) -> Element {
                 waystone_check_hotkey.set(state.waystone_check_hotkey.clone());
                 errors.set(state.hotkey_errors);
                 auto_copy_supported.set(state.auto_copy_supported);
+                is_windows.set(state.is_windows);
                 auto_copy.set(state.auto_copy_enabled);
                 accessibility_granted.set(state.accessibility_trusted);
                 loaded.set(true);
@@ -1222,6 +1231,7 @@ pub fn HotkeySettingsView(#[props(default)] backend: BackendHandle) -> Element {
                     title: "Price Check",
                     subtitle: "Reads the clipboard, opens the floating panel and searches all mods",
                     settings: price_hotkey(),
+                    is_windows: is_windows(),
                     disabled: saving(),
                     on_save: on_price_save,
                 }
@@ -1231,6 +1241,7 @@ pub fn HotkeySettingsView(#[props(default)] backend: BackendHandle) -> Element {
                     title: "Quick Trade Search",
                     subtitle: "Opens the floating panel without searching so you can pick mods",
                     settings: quick_trade_hotkey(),
+                    is_windows: is_windows(),
                     disabled: saving(),
                     on_save: on_quick_save,
                 }
@@ -1240,6 +1251,7 @@ pub fn HotkeySettingsView(#[props(default)] backend: BackendHandle) -> Element {
                     title: "Item Check",
                     subtitle: "Opens a floating breakdown for the copied item",
                     settings: item_check_hotkey(),
+                    is_windows: is_windows(),
                     disabled: saving(),
                     on_save: on_item_save,
                 }
@@ -1249,6 +1261,7 @@ pub fn HotkeySettingsView(#[props(default)] backend: BackendHandle) -> Element {
                     title: "Waystone Check",
                     subtitle: "Opens a floating analysis for the copied waystone",
                     settings: waystone_check_hotkey(),
+                    is_windows: is_windows(),
                     disabled: saving(),
                     on_save: on_waystone_save,
                 }
@@ -1275,6 +1288,7 @@ pub fn HotkeySettingsView(#[props(default)] backend: BackendHandle) -> Element {
                             span { class: "settings__switch-knob" }
                         }
                     }
+                    if !is_windows() {
                     div { class: "settings__row",
                         span { class: "settings__row-label", "Accessibility" }
                         span { class: status_class, role: "status", "aria-live": "polite", "{status_text}" }
@@ -1291,8 +1305,9 @@ pub fn HotkeySettingsView(#[props(default)] backend: BackendHandle) -> Element {
                             "Re-check"
                         }
                     }
+                    }
                     span { class: "settings__note",
-                        "Auto-copy sends Control+Option+Command+C to the game before reading the clipboard."
+                        if is_windows() { "Auto-copy sends Ctrl+Alt+C to the game before reading the clipboard." } else { "Auto-copy sends Control+Option+Command+C to the game before reading the clipboard." }
                     }
                 }
             }
@@ -1307,6 +1322,7 @@ pub fn HotkeyEditor(
     title: String,
     subtitle: String,
     settings: HotkeySettings,
+    #[props(default)] is_windows: bool,
     #[props(default)] disabled: bool,
     on_save: EventHandler<HotkeySettings>,
 ) -> Element {
@@ -1315,7 +1331,11 @@ pub fn HotkeyEditor(
     let control = settings.modifiers & MOD_CONTROL != 0;
     let command = settings.modifiers & MOD_COMMAND != 0;
     let shift = settings.modifiers & MOD_SHIFT != 0;
-    let display = settings.display_string();
+    let display = if is_windows {
+        settings.display_for_windows()
+    } else {
+        settings.display_string()
+    };
 
     let toggle = EventHandler::new(move |modifier: i64| {
         on_save.call(HotkeySettings::new(
@@ -1344,9 +1364,9 @@ pub fn HotkeyEditor(
     let control_class = chip_class(control);
     let command_class = chip_class(command);
     let shift_class = chip_class(shift);
-    let option_label = format!("{title} Option");
-    let control_label = format!("{title} Control");
-    let command_label = format!("{title} Command");
+    let option_label = format!("{title} {}", if is_windows { "Alt" } else { "Option" });
+    let control_label = format!("{title} {}", if is_windows { "Ctrl" } else { "Control" });
+    let command_label = format!("{title} {}", if is_windows { "Win" } else { "Command" });
     let shift_label = format!("{title} Shift");
     let key_label = format!("{title} key");
 
@@ -1369,7 +1389,7 @@ pub fn HotkeyEditor(
                         "aria-label": "{option_label}",
                         disabled,
                         onclick: move |_| toggle.call(MOD_OPTION),
-                        "⌥"
+                        if is_windows { "Alt" } else { "⌥" }
                     }
                     button {
                         r#type: "button",
@@ -1379,7 +1399,7 @@ pub fn HotkeyEditor(
                         "aria-label": "{control_label}",
                         disabled,
                         onclick: move |_| toggle.call(MOD_CONTROL),
-                        "⌃"
+                        if is_windows { "Ctrl" } else { "⌃" }
                     }
                     button {
                         r#type: "button",
@@ -1389,7 +1409,7 @@ pub fn HotkeyEditor(
                         "aria-label": "{command_label}",
                         disabled,
                         onclick: move |_| toggle.call(MOD_COMMAND),
-                        "⌘"
+                        if is_windows { "Win" } else { "⌘" }
                     }
                     button {
                         r#type: "button",
@@ -1399,7 +1419,7 @@ pub fn HotkeyEditor(
                         "aria-label": "{shift_label}",
                         disabled,
                         onclick: move |_| toggle.call(MOD_SHIFT),
-                        "⇧"
+                        if is_windows { "Shift" } else { "⇧" }
                     }
                 }
                 PoSelect {
@@ -1519,7 +1539,12 @@ pub fn LogViewerView(#[props(default)] backend: BackendHandle) -> Element {
 
     let backend_refresh = backend.clone();
     let on_refresh = move |_| {
-        reload_log(backend_refresh.clone(), log_text, truncated, read_generation);
+        reload_log(
+            backend_refresh.clone(),
+            log_text,
+            truncated,
+            read_generation,
+        );
     };
 
     let backend_clear = backend.clone();
@@ -1602,9 +1627,18 @@ mod tests {
         let all = build_hotkey("d", true, true, true, true);
         assert_eq!(all.modifiers, 1_048_576 | 524_288 | 262_144 | 131_072);
         assert_eq!(all.display_string(), "⌥⌃⌘⇧D");
-        assert_eq!(build_hotkey("a", false, false, true, false).display_string(), "⌘A");
-        assert_eq!(build_hotkey("7", false, false, false, true).display_string(), "⇧7");
-        assert_eq!(build_hotkey("z", false, false, false, false).display_string(), "Z");
+        assert_eq!(
+            build_hotkey("a", false, false, true, false).display_string(),
+            "⌘A"
+        );
+        assert_eq!(
+            build_hotkey("7", false, false, false, true).display_string(),
+            "⇧7"
+        );
+        assert_eq!(
+            build_hotkey("z", false, false, false, false).display_string(),
+            "Z"
+        );
         let opt_ctrl = build_hotkey("d", true, true, false, false);
         assert_eq!(opt_ctrl.modifiers, 1_048_576 | 524_288);
         assert_eq!(opt_ctrl, HotkeySettings::default());

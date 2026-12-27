@@ -38,7 +38,8 @@ pub fn app_state(backend: State<'_, Backend>) -> AppState {
         league: data.league(),
         leagues: backend.leagues(),
         auto_copy_enabled: data.auto_copy_enabled(),
-        auto_copy_supported: !cfg!(target_os = "windows"),
+        auto_copy_supported: cfg!(any(target_os = "macos", target_os = "windows")),
+        is_windows: cfg!(target_os = "windows"),
         hotkey_errors: backend
             .hotkeys
             .lock()
@@ -63,9 +64,6 @@ pub fn set_league(league: String, backend: State<'_, Backend>) -> Result<(), Str
 
 #[tauri::command(async)]
 pub fn set_auto_copy(enabled: bool, backend: State<'_, Backend>) -> Result<(), String> {
-    if enabled && cfg!(target_os = "windows") {
-        return Err("Copy the item in-game before pressing a hotkey.".to_owned());
-    }
     backend.data.set_auto_copy_enabled(enabled)
 }
 

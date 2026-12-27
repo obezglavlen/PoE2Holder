@@ -16,7 +16,11 @@ pub const CHECK_PANEL: &str = "panel-check";
 
 const EMPTY_CLIPBOARD: &str = "Clipboard is empty. Copy an item in-game first.";
 const INVALID_CLIPBOARD: &str = "Clipboard does not contain a valid PoE2 item.";
-const AUTO_COPY_MISSED: &str = "Auto-copy did not reach the game. Grant Accessibility permission and keep the game focused, then try again — or copy the item manually and press Paste.";
+const AUTO_COPY_MISSED: &str = if cfg!(target_os = "windows") {
+    "Auto-copy did not reach the game. Keep the game focused and run it and Poe2Holder at the same privilege level, then try again — or copy the item manually and press Paste."
+} else {
+    "Auto-copy did not reach the game. Grant Accessibility permission and keep the game focused, then try again — or copy the item manually and press Paste."
+};
 
 enum Capture {
     Item(ParsedItem),
@@ -153,7 +157,10 @@ pub fn current_payload(app: &AppHandle, kind: &str) -> Option<serde_json::Value>
 // MARK: - Clipboard capture
 
 fn read_clipboard_text(app: &AppHandle) -> Option<String> {
-    app.clipboard().read_text().ok().filter(|text| !text.is_empty())
+    app.clipboard()
+        .read_text()
+        .ok()
+        .filter(|text| !text.is_empty())
 }
 
 fn read_clipboard_item(app: &AppHandle, context: &str) -> Result<ParsedItem, String> {
@@ -191,7 +198,7 @@ fn capture_for_hotkey(app: &AppHandle, context: &str) -> Capture {
     }
 
     let before = platform::clipboard_change_count();
-    if let Err(message) = platform::send_advanced_copy() {
+    if let Err(message) = crate::send_advanced_copy(app) {
         log(&format!("{context}: auto-copy failed: {message}"));
         return Capture::Error(message);
     }

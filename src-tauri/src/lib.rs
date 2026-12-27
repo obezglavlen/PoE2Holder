@@ -242,6 +242,64 @@ impl Hotkeys {
     }
 }
 
+#[cfg(target_os = "windows")]
+fn send_advanced_copy(app: &AppHandle) -> Result<(), String> {
+    let backend = app.state::<Backend>();
+    let mut hotkeys = backend.hotkeys.lock().unwrap_or_else(|e| e.into_inner());
+    let copy = Shortcut::new(Some(Modifiers::CONTROL | Modifiers::ALT), Code::KeyC);
+    let action = hotkeys
+        .active
+        .iter()
+        .find_map(|(&action, binding)| (binding.shortcut == copy).then_some(action));
+    let manager = app.global_shortcut();
+    if let Some(action) = action {
+        let binding = hotkeys.active.get(&action).unwrap();
+        binding.enabled.store(false, Ordering::Relaxed);
+        if let Err(error) = manager.unregister(copy) {
+            binding.enabled.store(true, Ordering::Relaxed);
+            return Err(format!(
+                "Could not temporarily release the auto-copy shortcut: {error}"
+            ));
+        }
+    }
+    let before = platform::clipboard_change_count();
+    let result = platform::send_advanced_copy();
+    if action.is_some() && result.is_ok() {
+        for _ in 0..40 {
+            if platform::clipboard_change_count() != before {
+                break;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(50));
+        }
+    }
+    if let Some(action) = action {
+        let enabled = Arc::clone(&hotkeys.active.get(&action).unwrap().enabled);
+        let handler_enabled = Arc::clone(&enabled);
+        if let Err(error) = manager.on_shortcut(copy, move |app, _, event| {
+            if event.state == ShortcutState::Pressed && handler_enabled.load(Ordering::Relaxed) {
+                panel::handle_hotkey(app, action);
+            }
+        }) {
+            hotkeys.active.remove(&action);
+            hotkeys.errors.insert(
+                hotkey_label(action).to_string(),
+                format!("Could not restore shortcut: {error}"),
+            );
+            return Err(format!(
+                "Could not restore {} shortcut: {error}",
+                hotkey_label(action)
+            ));
+        }
+        enabled.store(true, Ordering::Relaxed);
+    }
+    result
+}
+
+#[cfg(not(target_os = "windows"))]
+fn send_advanced_copy(_app: &AppHandle) -> Result<(), String> {
+    platform::send_advanced_copy()
+}
+
 /// Register each persisted shortcut independently so a conflict only affects that action.
 pub fn register_hotkeys(app: &AppHandle, backend: &Backend) {
     let entries = [

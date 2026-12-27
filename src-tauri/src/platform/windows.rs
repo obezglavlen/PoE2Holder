@@ -17,19 +17,64 @@ pub fn request_accessibility() {}
 pub fn open_accessibility_settings() {}
 
 pub fn send_advanced_copy() -> Result<(), String> {
-    // todo: inject the copy chord via Win32 SendInput (`INPUT` with `type: INPUT_KEYBOARD`,
-    // `KEYBDINPUT { wVk: VK_CONTROL, .. }`, `'C'` down/up with `KEYEVENTF_KEYUP`), targeting the
-    // foreground window tracked with `GetForegroundWindow`. Note UIPI: if Path of Exile 2 runs
-    // elevated and this app does not, synthesized input is blocked; the app never elevates.
-    Err(
-        "Auto-copy is not implemented on Windows yet. Copy the item in-game, then press Paste."
-            .to_string(),
-    )
+    use windows_sys::Win32::UI::Input::KeyboardAndMouse::{
+        GetAsyncKeyState, SendInput, INPUT, INPUT_0, INPUT_KEYBOARD, KEYBDINPUT, KEYEVENTF_KEYUP,
+        VK_CONTROL, VK_LWIN, VK_MENU, VK_RWIN, VK_SHIFT,
+    };
+    // Wait for the global shortcut's modifiers to be released before sending our chord.
+    for _ in 0..100 {
+        if [VK_CONTROL, VK_MENU, VK_SHIFT, VK_LWIN, VK_RWIN, b'C' as u16]
+            .iter()
+            .all(|key| unsafe { GetAsyncKeyState(*key as i32) } >= 0)
+        {
+            break;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(20));
+    }
+    if [VK_CONTROL, VK_MENU, VK_SHIFT, VK_LWIN, VK_RWIN, b'C' as u16]
+        .iter()
+        .any(|key| unsafe { GetAsyncKeyState(*key as i32) } < 0)
+    {
+        return Err("Release the shortcut keys and try auto-copy again.".into());
+    }
+    let keys = [
+        (VK_CONTROL, false),
+        (VK_MENU, false),
+        (b'C' as u16, false),
+        (b'C' as u16, true),
+        (VK_MENU, true),
+        (VK_CONTROL, true),
+    ];
+    let inputs: Vec<INPUT> = keys
+        .into_iter()
+        .map(|(key, up)| INPUT {
+            r#type: INPUT_KEYBOARD,
+            Anonymous: INPUT_0 {
+                ki: KEYBDINPUT {
+                    wVk: key,
+                    wScan: 0,
+                    dwFlags: if up { KEYEVENTF_KEYUP } else { 0 },
+                    time: 0,
+                    dwExtraInfo: 0,
+                },
+            },
+        })
+        .collect();
+    let sent = unsafe {
+        SendInput(
+            inputs.len() as u32,
+            inputs.as_ptr(),
+            std::mem::size_of::<INPUT>() as i32,
+        )
+    };
+    if sent != inputs.len() as u32 {
+        return Err("Could not send auto-copy to the game. Check that the game and Poe2Holder run at the same privilege level.".into());
+    }
+    Ok(())
 }
 
-/// Windows has no pasteboard change counter yet; auto-copy is unimplemented there.
 pub fn clipboard_change_count() -> i64 {
-    0
+    unsafe { windows_sys::Win32::System::DataExchange::GetClipboardSequenceNumber() as i64 }
 }
 
 pub fn discover() -> Vec<DiscoveryResult> {

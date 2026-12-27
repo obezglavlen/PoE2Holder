@@ -16,7 +16,10 @@ const CLIPBOARD_INVALID: &str = "Clipboard does not contain a valid PoE2 item.";
 
 /// Parse clipboard text. `Err(Some(message))` when the failure should be shown to the user,
 /// `Err(None)` when it is a silent auto-paste on mount.
-fn clipboard_outcome(text: Option<String>, show_errors: bool) -> Result<ParsedItem, Option<String>> {
+fn clipboard_outcome(
+    text: Option<String>,
+    show_errors: bool,
+) -> Result<ParsedItem, Option<String>> {
     let text = text.unwrap_or_default();
     if text.trim().is_empty() {
         return Err(show_errors.then(|| CLIPBOARD_EMPTY.to_string()));
@@ -102,7 +105,7 @@ pub fn ItemInfoTab(#[props(default)] backend: BackendHandle) -> Element {
                     message: "Copy an item in Path of Exile 2, then press Paste".to_string(),
                     hint: format!(
                         "Or press {} over an item in-game",
-                        app_state().item_check_hotkey.display_string()
+                        if app_state().is_windows { app_state().item_check_hotkey.display_for_windows() } else { app_state().item_check_hotkey.display_string() }
                     ),
                     class: "item-info__empty".to_string(),
                 }
@@ -146,19 +149,28 @@ Item Level: 80"#;
     fn clipboard_errors_match_exact_strings() {
         assert_eq!(
             clipboard_outcome(None, true),
-            Err(Some("Clipboard is empty. Copy an item in-game first.".to_string()))
+            Err(Some(
+                "Clipboard is empty. Copy an item in-game first.".to_string()
+            ))
         );
         assert_eq!(
             clipboard_outcome(Some("   ".to_string()), true),
-            Err(Some("Clipboard is empty. Copy an item in-game first.".to_string()))
+            Err(Some(
+                "Clipboard is empty. Copy an item in-game first.".to_string()
+            ))
         );
         assert_eq!(
             clipboard_outcome(Some("not an item".to_string()), true),
-            Err(Some("Clipboard does not contain a valid PoE2 item.".to_string()))
+            Err(Some(
+                "Clipboard does not contain a valid PoE2 item.".to_string()
+            ))
         );
         // Silent mount paste never shows errors.
         assert_eq!(clipboard_outcome(None, false), Err(None));
-        assert_eq!(clipboard_outcome(Some("not an item".to_string()), false), Err(None));
+        assert_eq!(
+            clipboard_outcome(Some("not an item".to_string()), false),
+            Err(None)
+        );
     }
 
     #[test]

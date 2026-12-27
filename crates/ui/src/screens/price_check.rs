@@ -5,15 +5,11 @@ use std::collections::HashSet;
 use dioxus::prelude::*;
 use poe2holder_core::{ItemParser, ParsedItem};
 
-use crate::backend::{
-    AppState, BackendHandle, BaseStatFilters, PriceCheckPayload, PriceSummary,
-};
+use crate::backend::{AppState, BackendHandle, BaseStatFilters, PriceCheckPayload, PriceSummary};
 use crate::commerce::{load_price_history, PriceHistory, PriceSummaryView};
 use crate::controls::{ButtonKind, PoButton};
 use crate::icons::{Icon, Icons};
-use crate::item_card::{
-    ItemCard, ItemCardData, ItemCardModToggles, ItemCardStatEditor,
-};
+use crate::item_card::{ItemCard, ItemCardData, ItemCardModToggles, ItemCardStatEditor};
 use crate::item_kit::{
     rarity_color, relevant_base_stat_indices, requires_mod_selection, BaseStatFilter,
     BaseStatFiltersExt, PoEmptyState, PoErrorBanner,
@@ -187,7 +183,15 @@ impl PriceCheckState {
                     let league = summary.league.clone();
                     price_summary.set(Some(summary));
                     is_loading.set(false);
-                    load_price_history(backend, item, league, history, search_generation, generation).await;
+                    load_price_history(
+                        backend,
+                        item,
+                        league,
+                        history,
+                        search_generation,
+                        generation,
+                    )
+                    .await;
                 }
                 Err(message) => {
                     error.set(Some(message));
@@ -388,7 +392,7 @@ pub fn PriceCheckTab(#[props(default)] backend: BackendHandle) -> Element {
                     message: "Copy an item in Path of Exile 2, then press Paste".to_string(),
                     hint: format!(
                         "Or press {} over an item in-game",
-                        app_state().hotkey.display_string()
+                        if app_state().is_windows { app_state().hotkey.display_for_windows() } else { app_state().hotkey.display_string() }
                     ),
                     class: "price-check__empty".to_string(),
                 }

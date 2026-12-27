@@ -385,7 +385,7 @@ impl PriceEstimator {
         base_stats: &BaseStatFilters,
     ) -> Result<PriceSummary, PriceError> {
         match item.rarity {
-            Rarity::Currency | Rarity::Gem | Rarity::Unique => {
+            Rarity::Currency | Rarity::Gem | Rarity::Unique | Rarity::Normal => {
                 self.estimate_exact(item, league)
             }
             Rarity::Rare | Rarity::Waystone | Rarity::Magic => {
@@ -411,6 +411,21 @@ impl PriceEstimator {
                         category: None,
                         rarity: Some(option_filter("unique")),
                         ilvl: None,
+                        quality: None,
+                    },
+                }),
+                ..Default::default()
+            });
+        } else if item.rarity == Rarity::Normal {
+            filters = Some(TradeFilters {
+                type_filters: Some(TypeFilters {
+                    filters: TypeFilterValues {
+                        category: None,
+                        rarity: Some(option_filter("normal")),
+                        ilvl: item.item_level.map(|level| RangeFilter {
+                            min: Some(level as f64),
+                            max: Some(level as f64),
+                        }),
                         quality: None,
                     },
                 }),
@@ -668,7 +683,7 @@ impl PriceEstimator {
         base_stats: &BaseStatFilters,
     ) -> Result<ItemSearchPlanResult, PriceError> {
         match item.rarity {
-            Rarity::Currency | Rarity::Gem | Rarity::Unique => {
+            Rarity::Currency | Rarity::Gem | Rarity::Unique | Rarity::Normal => {
                 let query = Self::exact_query(item);
                 let result = self.search_trade(&query, league)?;
                 Ok(ItemSearchPlanResult {
@@ -1333,6 +1348,22 @@ mod tests {
         let misc = query.query.filters.as_ref().unwrap().misc_filters.as_ref().unwrap();
         assert!(misc.filters.gem_level.is_none());
         assert!(misc.filters.corrupted.is_none());
+    }
+
+    #[test]
+    fn normal_base_query_filters_type_rarity_and_item_level_without_mods() {
+        let mut item = ParsedItem::new(Rarity::Normal, "Expert Hexer's Robe", "Expert Hexer's Robe");
+        item.item_level = Some(78);
+        let query = PriceEstimator::exact_query(&item);
+        assert_eq!(query.query.r#type.as_deref(), Some("Expert Hexer's Robe"));
+        assert!(query.query.name.is_none());
+        assert!(query.query.stats.is_none());
+        let filters = &query.query.filters.unwrap().type_filters.unwrap().filters;
+        assert_eq!(filters.rarity.as_ref().unwrap().option.as_deref(), Some("normal"));
+        assert_eq!(filters.ilvl.as_ref().unwrap().min, Some(78.0));
+        assert_eq!(filters.ilvl.as_ref().unwrap().max, Some(78.0));
+        item.item_level = None;
+        assert!(PriceEstimator::exact_query(&item).query.filters.unwrap().type_filters.unwrap().filters.ilvl.is_none());
     }
 
     #[test]

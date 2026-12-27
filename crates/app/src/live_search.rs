@@ -10,7 +10,7 @@
 
 use std::collections::HashSet;
 use std::sync::{Arc, Mutex, OnceLock};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use futures_util::{SinkExt, StreamExt};
 use tokio_tungstenite::tungstenite::client::ClientRequestBuilder;
@@ -26,6 +26,15 @@ use crate::trade::{TradeClient, TradeError};
 
 /// Recovery limit before giving up ("Live search disconnected.").
 const MAX_RECONNECT_ATTEMPTS: u32 = 5;
+/// A connection that stayed live this long counts as healthy; retries restart from zero.
+const STABLE_CONNECTION: Duration = Duration::from_secs(30);
+/// Close codes from GGG's trade live-search socket.
+const CLOSE_AUTH_FAILED: u16 = 4001;
+const CLOSE_EXPIRED: u16 = 4004;
+const CLOSE_POLICY_EXPIRED: u16 = 1008;
+const CLOSE_SERVER_RESTART: u16 = 1012;
+const CLOSE_RATE_LIMITED: u16 = 1013;
+const CLOSE_RATE_LIMITED_ALT: u16 = 4029;
 /// Newest live results kept per search.
 pub const CAPPED_RESULTS_LIMIT: usize = 100;
 /// Live tokens expire in ~10s; fetch immediately and in batches the fetch API accepts.
@@ -51,6 +60,9 @@ pub const AUTH_FAILED_MESSAGE: &str =
 pub const HANDSHAKE_FAILED_MESSAGE: &str =
     "Live search auth failed — log in on pathofexile2.com and save its POESESSID in Settings → Account (session may be expired, or Cloudflare blocked the connection).";
 pub const DISCONNECTED_MESSAGE: &str = "Live search disconnected.";
+pub const RATE_LIMITED_MESSAGE: &str =
+    "Live search is rate-limited — wait a few minutes before pressing Retry.";
+pub const EXPIRED_MESSAGE: &str = "Live search expired — press Retry to start it again.";
 
 /// Reads the POESESSID from secret storage. Value-free errors only; `Ok(None)` = not configured.
 pub type SessionProvider =
@@ -140,6 +152,7 @@ struct ManagerState {
     new_results: Vec<PricedResult>,
     generation: u64,
     reconnect_attempts: u32,
+    live_since: Option<Instant>,
     session: Option<Zeroizing<String>>,
     socket_task: Option<tokio::task::AbortHandle>,
 }
@@ -153,6 +166,7 @@ impl ManagerState {
             new_results: Vec::new(),
             generation: 0,
             reconnect_attempts: 0,
+            live_since: None,
             session: None,
             socket_task: None,
         }
@@ -177,6 +191,8 @@ enum Disconnect {
     /// Handshake got an HTTP response instead of 101 (expired/wrong POESESSID, bad search
     /// id, or a Cloudflare challenge) — Swift's `NSURLErrorBadServerResponse` (-1011).
     HandshakeFailed(String),
+    /// Server sent a WebSocket close frame; the code decides whether reconnecting helps.
+    Closed { code: Option<u16>, reason: String },
     /// Transport error, close frame or timeout — retry with exponential backoff.
     Other(String),
 }
@@ -318,6 +334,7 @@ impl LiveSearchManager {
         if let Some(task) = state.socket_task.take() {
             task.abort();
         }
+        state.live_since = None;
         state.status = LiveSearchStatus::Idle;
     }
 
@@ -375,8 +392,9 @@ impl LiveSearchManager {
                 (
                     "Referer",
                     Zeroizing::new(format!(
-                        "https://pathofexile2.com/trade/search/poe2/{}",
-                        TradeClient::encode_path_component(league)
+                        "https://pathofexile2.com/trade/search/poe2/{}/{}/live",
+                        TradeClient::encode_path_component(league),
+                        TradeClient::encode_path_component(search_id)
                     )),
                 ),
                 (
@@ -544,7 +562,15 @@ impl LiveSearchManager {
                                 }
                             }
                         }
-                        Some(Ok(Message::Close(_))) | None => {
+                        Some(Ok(Message::Close(frame))) => {
+                            let (code, reason) = match frame {
+                                Some(frame) => (Some(u16::from(frame.code)), frame.reason.to_string()),
+                                None => (None, String::new()),
+                            };
+                            this.handle_disconnect(Disconnect::Closed { code, reason }, generation);
+                            return;
+                        }
+                        None => {
                             this.handle_disconnect(Disconnect::Other("connection closed".into()), generation);
                             return;
                         }
@@ -594,6 +620,7 @@ impl LiveSearchManager {
                     }
                     // This task is the socket; it breaks out of the loop and closes below.
                     state.socket_task = None;
+                    state.live_since = None;
                     state.status = LiveSearchStatus::Failed(message.clone());
                 }
                 log(&format!("Live search error: {message}"));
@@ -609,7 +636,10 @@ impl LiveSearchManager {
             return;
         }
         state.status = LiveSearchStatus::Live;
-        state.reconnect_attempts = 0;
+        // Auth arrives even when the server closes right after; only uptime resets retries.
+        if state.live_since.is_none() {
+            state.live_since = Some(Instant::now());
+        }
     }
 
     fn fetch_new_listings(&self, ids: Vec<String>, generation: u64) {
@@ -688,6 +718,7 @@ impl LiveSearchManager {
         if let Some(task) = state.socket_task.take() {
             task.abort();
         }
+        state.live_since = None;
         state.status = LiveSearchStatus::Failed(AUTH_FAILED_MESSAGE.to_string());
     }
 
@@ -700,30 +731,45 @@ impl LiveSearchManager {
             state.socket_task = None;
             match disconnect {
                 Disconnect::HandshakeFailed(detail) => {
+                    state.live_since = None;
                     // Swift's -1011 badServerResponse: don't retry a rejected handshake.
                     state.status = LiveSearchStatus::Failed(HANDSHAKE_FAILED_MESSAGE.to_string());
                     log(&format!("Live search handshake failed: {detail}"));
                     return;
                 }
-                Disconnect::Other(detail) => {
-                    if matches!(state.status, LiveSearchStatus::Failed(_)) {
-                        return;
-                    }
-                    if state.reconnect_attempts >= MAX_RECONNECT_ATTEMPTS {
-                        state.status = LiveSearchStatus::Failed(DISCONNECTED_MESSAGE.to_string());
-                        return;
-                    }
-                    state.reconnect_attempts += 1;
-                    state.status = LiveSearchStatus::Connecting;
-                    let delay = if cfg!(test) {
-                        0
-                    } else {
-                        2u64.saturating_pow(state.reconnect_attempts).min(30)
+                Disconnect::Closed { code, reason } => {
+                    let detail = format!(
+                        "code={} reason={reason}",
+                        code.map_or_else(|| "none".to_string(), |code| code.to_string())
+                    );
+                    let fatal = match code {
+                        Some(CLOSE_RATE_LIMITED) | Some(CLOSE_RATE_LIMITED_ALT) => {
+                            Some(RATE_LIMITED_MESSAGE)
+                        }
+                        Some(CLOSE_AUTH_FAILED) => Some(AUTH_FAILED_MESSAGE),
+                        Some(CLOSE_EXPIRED) | Some(CLOSE_POLICY_EXPIRED) => Some(EXPIRED_MESSAGE),
+                        _ => None,
                     };
-                    log(&format!(
-                        "Live search disconnected; retrying in {delay}s ({detail})"
-                    ));
-                    delay
+                    if let Some(message) = fatal {
+                        state.live_since = None;
+                        state.status = LiveSearchStatus::Failed(message.to_string());
+                        log(&format!("Live search closed: {detail}"));
+                        return;
+                    }
+                    match Self::schedule_retry(
+                        &mut state,
+                        detail,
+                        code == Some(CLOSE_SERVER_RESTART),
+                    ) {
+                        Some(delay) => delay,
+                        None => return,
+                    }
+                }
+                Disconnect::Other(detail) => {
+                    match Self::schedule_retry(&mut state, detail, false) {
+                        Some(delay) => delay,
+                        None => return,
+                    }
                 }
             }
         };
@@ -738,6 +784,40 @@ impl LiveSearchManager {
                 LiveSearchManager { shared }.connect();
             }
         });
+    }
+
+    /// Returns the retry delay, or `None` when the retry was not scheduled (already failed
+    /// or attempts exhausted).
+    fn schedule_retry(state: &mut ManagerState, detail: String, server_restart: bool) -> Option<u64> {
+        if matches!(state.status, LiveSearchStatus::Failed(_)) {
+            return None;
+        }
+        // Auth-then-close must not reset the backoff, or an immediate close loops forever.
+        if state
+            .live_since
+            .take()
+            .is_some_and(|since| since.elapsed() >= STABLE_CONNECTION)
+        {
+            state.reconnect_attempts = 0;
+        }
+        if state.reconnect_attempts >= MAX_RECONNECT_ATTEMPTS {
+            state.status = LiveSearchStatus::Failed(DISCONNECTED_MESSAGE.to_string());
+            log(&format!("Live search disconnected; giving up ({detail})"));
+            return None;
+        }
+        state.reconnect_attempts += 1;
+        state.status = LiveSearchStatus::Connecting;
+        let delay = if cfg!(test) {
+            0
+        } else if server_restart {
+            30
+        } else {
+            2u64.saturating_pow(state.reconnect_attempts).min(30)
+        };
+        log(&format!(
+            "Live search disconnected; retrying in {delay}s ({detail})"
+        ));
+        Some(delay)
     }
 }
 
@@ -826,7 +906,7 @@ mod tests {
         assert_eq!(request.header("Origin").as_deref(), Some("https://pathofexile2.com"));
         assert_eq!(
             request.header("Referer").as_deref(),
-            Some("https://pathofexile2.com/trade/search/poe2/Conquerors%20of%20Wraeclast")
+            Some("https://pathofexile2.com/trade/search/poe2/Conquerors%20of%20Wraeclast/H4sI%2Babc%2Fdef%3D/live")
         );
         assert_eq!(
             request.header("User-Agent").as_deref(),
@@ -1158,7 +1238,67 @@ mod tests {
 
         manager.handle_event(LiveSearchEvent::Authenticated, generation);
         assert_eq!(manager.status(), LiveSearchStatus::Live);
-        assert_eq!(manager.shared.lock().reconnect_attempts, 0);
+        // Auth arrives even when the server closes right away; it must not reset retries.
+        assert_eq!(manager.shared.lock().reconnect_attempts, 1);
+
+        // A connection that stayed live long enough resets the retry counter on disconnect.
+        manager.shared.lock().live_since = Some(Instant::now() - STABLE_CONNECTION);
+        manager.handle_disconnect(Disconnect::Other("closed".into()), generation);
+        assert_eq!(manager.shared.lock().reconnect_attempts, 1);
+    }
+
+    #[test]
+    fn non_retryable_close_codes_fail_without_reconnecting() {
+        for (code, expected) in [
+            (CLOSE_RATE_LIMITED, RATE_LIMITED_MESSAGE),
+            (CLOSE_RATE_LIMITED_ALT, RATE_LIMITED_MESSAGE),
+            (CLOSE_AUTH_FAILED, AUTH_FAILED_MESSAGE),
+            (CLOSE_EXPIRED, EXPIRED_MESSAGE),
+            (CLOSE_POLICY_EXPIRED, EXPIRED_MESSAGE),
+        ] {
+            let reads = Arc::new(AtomicUsize::new(0));
+            let connects = Arc::new(AtomicUsize::new(0));
+            let manager = make_manager(reads, connects.clone(), || {
+                Ok(Some(Zeroizing::new("abc".to_string())))
+            });
+            manager.start("search-1", "Standard");
+            let generation = manager.shared.lock().generation;
+
+            manager.handle_disconnect(
+                Disconnect::Closed {
+                    code: Some(code),
+                    reason: String::new(),
+                },
+                generation,
+            );
+            assert_eq!(
+                manager.status(),
+                LiveSearchStatus::Failed(expected.to_string()),
+                "close code {code}"
+            );
+            assert_eq!(connects.load(Ordering::SeqCst), 1);
+        }
+    }
+
+    #[test]
+    fn server_restart_close_code_retries() {
+        let reads = Arc::new(AtomicUsize::new(0));
+        let connects = Arc::new(AtomicUsize::new(0));
+        let manager = make_manager(reads, connects, || {
+            Ok(Some(Zeroizing::new("abc".to_string())))
+        });
+        manager.start("search-1", "Standard");
+        let generation = manager.shared.lock().generation;
+
+        manager.handle_disconnect(
+            Disconnect::Closed {
+                code: Some(CLOSE_SERVER_RESTART),
+                reason: "restart".into(),
+            },
+            generation,
+        );
+        assert_eq!(manager.status(), LiveSearchStatus::Connecting);
+        assert_eq!(manager.shared.lock().reconnect_attempts, 1);
     }
 
     #[test]

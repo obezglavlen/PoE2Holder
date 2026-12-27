@@ -77,6 +77,7 @@ pub struct PriceSummary {
     pub unmatched: Vec<Mod>,
     pub listings: Vec<FetchedListing>,
     pub is_cached: bool,
+    pub failed_fetch_batches: usize,
 }
 
 impl PriceSummary {
@@ -148,6 +149,7 @@ impl PriceSummary {
             unmatched: self.unmatched.clone(),
             listings,
             is_cached: false,
+            failed_fetch_batches: self.failed_fetch_batches,
         }
     }
 }
@@ -166,6 +168,7 @@ pub enum PriceError {
     ParseFailed,
     NotEnoughMods,
     SearchFailed(TradeError),
+    FetchFailed(TradeError),
     NoResults,
     TooFewResults(usize),
     NetworkUnavailable,
@@ -178,6 +181,7 @@ impl fmt::Display for PriceError {
             PriceError::ParseFailed => f.write_str("Not a valid PoE2 item"),
             PriceError::NotEnoughMods => f.write_str("No mods to search"),
             PriceError::SearchFailed(error) => write!(f, "{error}"),
+            PriceError::FetchFailed(error) => write!(f, "Could not fetch listings. {error}"),
             PriceError::NoResults => f.write_str("No matching listings"),
             PriceError::TooFewResults(count) => write!(f, "Only {count} results found"),
             PriceError::NetworkUnavailable => f.write_str("No network connection"),
@@ -273,8 +277,8 @@ impl PriceMath {
 
 // MARK: - Service
 
-struct SummaryCacheEntry {
-    summary: PriceSummary,
+struct MarketCacheEntry {
+    market: SearchAndFetchResult,
     expires_at: Instant,
 }
 
@@ -284,21 +288,20 @@ pub struct PriceEstimator {
     trade_client: Arc<TradeClient>,
     scout_client: Arc<Poe2ScoutClient>,
     mod_matcher: Arc<ModMatcher>,
-    // PriceSummary holds non-persistable API models, so summaries live in memory with the same TTLs.
-    summary_cache: Mutex<HashMap<String, SummaryCacheEntry>>,
+    // Cache only market data. Source items and match details belong to the current request.
+    market_cache: Mutex<HashMap<String, MarketCacheEntry>>,
 }
 
 const MAX_SEARCH_RESULTS: usize = 20;
 const MIN_RESULTS_FOR_SUMMARY: i64 = 3;
 const MAX_FETCH_BATCH_SIZE: usize = 10;
-const MAX_SUMMARY_CACHE_ENTRIES: usize = 200;
+const MAX_MARKET_CACHE_ENTRIES: usize = 200;
 
 /// Port of the private `ModSearchPlan` struct in `PriceEstimator.swift`.
 struct ModSearchPlan {
     matched: Vec<ModMatch>,
     unmatched: Vec<Mod>,
     conversion: PseudoConversion,
-    cache_key: String,
     all_stat_filters: Vec<StatCondition>,
     active_count: usize,
     stat_group: StatFilterGroup,
@@ -343,7 +346,10 @@ impl ModSearchPlan {
     }
 }
 
+#[derive(Clone)]
 struct SearchAndFetchResult {
+    is_cached: bool,
+    failed_fetch_batches: usize,
     results: Vec<PricedResult>,
     total: i64,
     search_id: String,
@@ -359,7 +365,7 @@ impl PriceEstimator {
             trade_client,
             scout_client,
             mod_matcher,
-            summary_cache: Mutex::new(HashMap::new()),
+            market_cache: Mutex::new(HashMap::new()),
         }
     }
 
@@ -442,11 +448,6 @@ impl PriceEstimator {
     }
 
     fn estimate_exact(&self, item: &ParsedItem, league: &str) -> Result<PriceSummary, PriceError> {
-        let cache_key = Self::cache_key_for(item, league, "exact");
-        if let Some(cached) = self.cached_summary(&cache_key) {
-            return Ok(cached);
-        }
-
         log(&format!(
             "Exact search: {} ({}) league={league}",
             item.name,
@@ -455,19 +456,14 @@ impl PriceEstimator {
 
         let query = Self::exact_query(item);
         let results = self.search_and_fetch(&query, league)?;
-        let search_id = Some(results.search_id.clone());
-        let summary = Self::build_summary(
+        Ok(Self::build_summary(
             results,
             QueryMode::Exact,
             league,
             item,
             Vec::new(),
             Vec::new(),
-            search_id,
-        );
-
-        self.store_summary(&summary, &cache_key, cache::ttl::PRICE_CHECK);
-        Ok(summary)
+        ))
     }
 
     // MARK: - Mod-based search (rares, waystones, magic)
@@ -475,7 +471,6 @@ impl PriceEstimator {
     fn build_mod_search_plan(
         &self,
         item: &ParsedItem,
-        league: &str,
         selected_mod_indices: Option<&HashSet<usize>>,
         base_stats: &BaseStatFilters,
     ) -> Result<ModSearchPlan, PriceError> {
@@ -518,26 +513,6 @@ impl PriceEstimator {
 
         let available = self.mod_matcher.stat_ids();
         let conversion = PseudoConverter::convert(&matched, Some(&available));
-
-        let selection_key = match selected_mod_indices {
-            Some(indices) => {
-                let mut sorted: Vec<usize> = indices.iter().copied().collect();
-                sorted.sort_unstable();
-                sorted
-                    .iter()
-                    .map(|index| index.to_string())
-                    .collect::<Vec<_>>()
-                    .join(",")
-            }
-            None => "all".to_string(),
-        };
-        let mode = format!(
-            "similar:{}:base:{}:pseudo:{}",
-            selection_key,
-            base_stats.cache_descriptor(),
-            conversion.pseudo_ids.join(",")
-        );
-        let cache_key = Self::cache_key_for(item, league, &mode);
 
         // Build explicit AND filters for matched mods not folded into pseudo totals
         let explicit_stat_filters: Vec<StatCondition> = matched
@@ -634,7 +609,6 @@ impl PriceEstimator {
             matched,
             unmatched,
             conversion,
-            cache_key,
             all_stat_filters,
             active_count,
             stat_group,
@@ -651,11 +625,7 @@ impl PriceEstimator {
         selected_mod_indices: Option<&HashSet<usize>>,
         base_stats: &BaseStatFilters,
     ) -> Result<PriceSummary, PriceError> {
-        let plan = self.build_mod_search_plan(item, league, selected_mod_indices, base_stats)?;
-        if let Some(cached) = self.cached_summary(&plan.cache_key) {
-            return Ok(cached);
-        }
-
+        let plan = self.build_mod_search_plan(item, selected_mod_indices, base_stats)?;
         log(&format!(
             "Mod search: {} league={league} type={} rarity={} category={} filters={:?} pseudo={:?}",
             item.name,
@@ -679,19 +649,14 @@ impl PriceEstimator {
             |result| result.total,
         )?;
 
-        let search_id = Some(results.search_id.clone());
-        let summary = Self::build_summary(
+        Ok(Self::build_summary(
             results,
             mode,
             league,
             item,
             plan.matched,
             plan.unmatched,
-            search_id,
-        );
-
-        self.store_summary(&summary, &plan.cache_key, cache::ttl::PRICE_CHECK);
-        Ok(summary)
+        ))
     }
 
     /// Search-id + matched-mod plan for live searches/imports: searches only, no listing fetch or pricing.
@@ -714,7 +679,7 @@ impl PriceEstimator {
             }
             Rarity::Rare | Rarity::Waystone | Rarity::Magic => {
                 let plan =
-                    self.build_mod_search_plan(item, league, selected_mod_indices, base_stats)?;
+                    self.build_mod_search_plan(item, selected_mod_indices, base_stats)?;
                 log(&format!(
                     "Mod search plan: {} league={league} type={} rarity={} category={} filters={:?} pseudo={:?}",
                     item.name,
@@ -855,21 +820,16 @@ impl PriceEstimator {
         query: &TradeQuery,
         league: &str,
     ) -> Result<SearchAndFetchResult, PriceError> {
+        let key = Self::cache_key_for(query, league)?;
+        if let Some(cached) = self.cached_market(&key) {
+            return Ok(cached);
+        }
         let search_result = self.search_trade(query, league)?;
 
         log(&format!(
             "Trade search returned {} total, id={}",
             search_result.total, search_result.id
         ));
-
-        if search_result.result.is_empty() {
-            // Keep the search id so the UI can still open this exact search on the trade site.
-            return Ok(SearchAndFetchResult {
-                results: Vec::new(),
-                total: 0,
-                search_id: search_result.id,
-            });
-        }
 
         // Fetch first N results in API-sized batches (max 10 ids per fetch)
         let fetch_ids: Vec<String> = search_result
@@ -878,13 +838,9 @@ impl PriceEstimator {
             .take(MAX_SEARCH_RESULTS)
             .cloned()
             .collect();
-        let mut listings: Vec<FetchedListing> = Vec::new();
-        for batch in fetch_ids.chunks(MAX_FETCH_BATCH_SIZE) {
-            match self.trade_client.fetch(batch, &search_result.id, None) {
-                Ok(fetched) => listings.extend(fetched),
-                Err(error) => log(&format!("Trade fetch error: {error}")),
-            }
-        }
+        let (listings, failed_fetch_batches) = Self::fetch_batches(&fetch_ids, |batch| {
+            self.trade_client.fetch(batch, &search_result.id, None)
+        })?;
 
         // Fetch the exchange snapshot once for the whole batch; on failure skip conversions instead of retrying per listing.
         let rates = if listings.is_empty() {
@@ -905,11 +861,42 @@ impl PriceEstimator {
             let rhs = b.chaos_value.unwrap_or(f64::INFINITY);
             lhs.partial_cmp(&rhs).unwrap_or(std::cmp::Ordering::Equal)
         });
-        Ok(SearchAndFetchResult {
+        let market = SearchAndFetchResult {
             results: priced,
             total: search_result.total,
             search_id: search_result.id,
-        })
+            is_cached: false,
+            failed_fetch_batches,
+        };
+        self.store_market(&market, &key, cache::ttl::PRICE_CHECK);
+        Ok(market)
+    }
+
+    fn fetch_batches(
+        ids: &[String],
+        fetch: impl Fn(&[String]) -> Result<Vec<FetchedListing>, TradeError>,
+    ) -> Result<(Vec<FetchedListing>, usize), PriceError> {
+        let mut listings = Vec::new();
+        let mut failures = 0;
+        let mut last_error = None;
+        let batches = ids.chunks(MAX_FETCH_BATCH_SIZE);
+        let batch_count = batches.len();
+        for batch in batches {
+            match fetch(batch) {
+                Ok(fetched) => listings.extend(fetched),
+                Err(error) => {
+                    log(&format!("Trade fetch error: {error}"));
+                    failures += 1;
+                    last_error = Some(error);
+                }
+            }
+        }
+        if failures == batch_count {
+            if let Some(error) = last_error {
+                return Err(PriceError::FetchFailed(error));
+            }
+        }
+        Ok((listings, failures))
     }
 
     /// Price live-search listings with the Poe2Scout snapshot for `league`.
@@ -960,7 +947,6 @@ impl PriceEstimator {
         item: &ParsedItem,
         matched: Vec<ModMatch>,
         unmatched: Vec<Mod>,
-        search_id: Option<String>,
     ) -> PriceSummary {
         // Always return a summary, even for 1–2 listings or zero results, so the UI can show
         // whatever was found and still offer "Open in Trade" for the search.
@@ -993,119 +979,74 @@ impl PriceEstimator {
             total_listings: results.total,
             matched_mods: matched.len(),
             unmatched_mods: unmatched.len(),
-            search_id,
+            search_id: Some(results.search_id),
             currency: aggregate.currency.unwrap_or_else(|| "chaos".to_string()),
             league: league.to_string(),
             source_item: Some(item.clone()),
             matched,
             unmatched,
             listings,
-            is_cached: false,
+            is_cached: results.is_cached,
+            failed_fetch_batches: results.failed_fetch_batches,
         }
     }
 
-    fn cached_summary(&self, key: &str) -> Option<PriceSummary> {
-        let mut summary_cache = self
-            .summary_cache
+    fn cached_market(&self, key: &str) -> Option<SearchAndFetchResult> {
+        let mut market_cache = self
+            .market_cache
             .lock()
             .unwrap_or_else(|poisoned| poisoned.into_inner());
-        let entry = summary_cache.get(key)?;
+        let entry = market_cache.get(key)?;
         if entry.expires_at <= Instant::now() {
-            summary_cache.remove(key);
+            market_cache.remove(key);
             return None;
         }
-        let summary = &entry.summary;
-        Some(PriceSummary {
-            id: Uuid::new_v4(),
-            query_mode: summary.query_mode,
-            results: summary.results.clone(),
-            min_price: summary.min_price,
-            max_price: summary.max_price,
-            median_price: summary.median_price,
-            mean_price: summary.mean_price,
-            total_listings: summary.total_listings,
-            matched_mods: summary.matched_mods,
-            unmatched_mods: summary.unmatched_mods,
-            search_id: summary.search_id.clone(),
-            currency: summary.currency.clone(),
-            league: summary.league.clone(),
-            source_item: summary.source_item.clone(),
-            matched: summary.matched.clone(),
-            unmatched: summary.unmatched.clone(),
-            listings: summary.listings.clone(),
-            is_cached: true,
-        })
+        let mut market = entry.market.clone();
+        market.is_cached = true;
+        Some(market)
     }
 
-    fn store_summary(&self, summary: &PriceSummary, key: &str, ttl: Duration) {
-        let mut summary_cache = self
-            .summary_cache
+    fn store_market(&self, market: &SearchAndFetchResult, key: &str, ttl: Duration) {
+        if market.failed_fetch_batches > 0 {
+            return;
+        }
+        let mut market_cache = self
+            .market_cache
             .lock()
             .unwrap_or_else(|poisoned| poisoned.into_inner());
-        summary_cache.insert(
+        market_cache.insert(
             key.to_string(),
-            SummaryCacheEntry {
-                summary: summary.clone(),
+            MarketCacheEntry {
+                market: market.clone(),
                 expires_at: Instant::now() + ttl,
             },
         );
-        Self::prune_summary_cache(&mut summary_cache);
+        Self::prune_market_cache(&mut market_cache);
     }
 
-    fn prune_summary_cache(summary_cache: &mut HashMap<String, SummaryCacheEntry>) {
-        if summary_cache.len() <= MAX_SUMMARY_CACHE_ENTRIES {
+    fn prune_market_cache(market_cache: &mut HashMap<String, MarketCacheEntry>) {
+        if market_cache.len() <= MAX_MARKET_CACHE_ENTRIES {
             return;
         }
         let now = Instant::now();
         // Drop expired first, then oldest by expiry.
-        summary_cache.retain(|_, entry| entry.expires_at > now);
-        if summary_cache.len() > MAX_SUMMARY_CACHE_ENTRIES {
-            let mut sorted: Vec<(String, Instant)> = summary_cache
+        market_cache.retain(|_, entry| entry.expires_at > now);
+        if market_cache.len() > MAX_MARKET_CACHE_ENTRIES {
+            let mut sorted: Vec<(String, Instant)> = market_cache
                 .iter()
                 .map(|(key, entry)| (key.clone(), entry.expires_at))
                 .collect();
             sorted.sort_by_key(|(_, expires_at)| *expires_at);
-            let excess = summary_cache.len() - MAX_SUMMARY_CACHE_ENTRIES;
+            let excess = market_cache.len() - MAX_MARKET_CACHE_ENTRIES;
             for (key, _) in sorted.into_iter().take(excess) {
-                summary_cache.remove(&key);
+                market_cache.remove(&key);
             }
         }
     }
 
-    /// Deterministic 64-bit FNV-1a hash. Swift's `String.hashValue` is salted per process;
-    /// the summary cache key is in-memory only and never persisted, so a stable hash keeps it
-    /// deterministic across runs without changing behavior.
-    fn stable_hash(text: &str) -> u64 {
-        const OFFSET_BASIS: u64 = 0xcbf29ce484222325;
-        const PRIME: u64 = 0x100000001b3;
-        let mut hash = OFFSET_BASIS;
-        for byte in text.as_bytes() {
-            hash ^= *byte as u64;
-            hash = hash.wrapping_mul(PRIME);
-        }
-        hash
-    }
-
-    fn cache_key_for(item: &ParsedItem, league: &str, mode: &str) -> String {
-        let mut mod_texts: Vec<String> = item
-            .all_mods()
-            .into_iter()
-            .map(|mod_| mod_.text)
-            .collect();
-        mod_texts.sort();
-        let mod_key = mod_texts.join("|");
-        let opt_int = |value: Option<i32>| value.map(|v| v.to_string()).unwrap_or_else(|| "-".to_string());
-        format!(
-            "price:{league}:{mode}:{}:{}:{}:{}:{}:{}:{}:{}",
-            item.rarity.as_str(),
-            item.name,
-            item.base_type,
-            opt_int(item.item_level),
-            opt_int(item.gem_level),
-            opt_int(item.quality),
-            item.corrupted,
-            Self::stable_hash(&mod_key)
-        )
+    fn cache_key_for(query: &TradeQuery, league: &str) -> Result<String, PriceError> {
+        serde_json::to_string(&(league, query))
+            .map_err(|error| PriceError::SearchFailed(TradeError::ParseError(error.to_string())))
     }
 }
 
@@ -1204,6 +1145,7 @@ mod tests {
             unmatched: Vec::new(),
             listings: vec![listing],
             is_cached: false,
+            failed_fetch_batches: 0,
         }
     }
 
@@ -1361,7 +1303,7 @@ mod tests {
             .option
             .as_deref();
         assert_eq!(rarity, Some("unique"));
-        assert_eq!(query.sort.price, "asc");
+        assert_eq!(query.sort, TradeQuery::default_sort());
 
         // Gem: type-only, no name; gem level + corrupted filters.
         let mut gem = ParsedItem::new(Rarity::Gem, "Spark", "Spark");
@@ -1400,7 +1342,7 @@ mod tests {
         item.item_level = Some(80);
         item.waystone_tier = Some(15);
         let plan = estimator
-            .build_mod_search_plan(&item, "Standard", None, &BaseStatFilters::default())
+            .build_mod_search_plan(&item, None, &BaseStatFilters::default())
             .unwrap();
         assert_eq!(plan.category.as_deref(), Some("map.waystone"));
         assert_eq!(plan.search_type, None);
@@ -1442,7 +1384,7 @@ mod tests {
         let mut item = life_item(Rarity::Magic, "Shattering Robe of Flames", "Expert Hexer's Robe", Some("Body Armours"));
         item.item_level = Some(70);
         let plan = estimator
-            .build_mod_search_plan(&item, "Standard", None, &BaseStatFilters::default())
+            .build_mod_search_plan(&item, None, &BaseStatFilters::default())
             .unwrap();
         assert_eq!(plan.category.as_deref(), Some("armour.chest"));
         assert_eq!(plan.search_type, None); // category + rarity are enough
@@ -1461,7 +1403,7 @@ mod tests {
         let mut unclassified = life_item(Rarity::Magic, "Shattering Robe of Flames", "Expert Hexer's Robe", None);
         unclassified.item_level = Some(70);
         let plan = estimator
-            .build_mod_search_plan(&unclassified, "Standard", None, &BaseStatFilters::default())
+            .build_mod_search_plan(&unclassified, None, &BaseStatFilters::default())
             .unwrap();
         assert_eq!(plan.search_type.as_deref(), Some("Expert Hexer's Robe"));
         assert!(plan.category.is_none());
@@ -1504,7 +1446,7 @@ mod tests {
             max: None,
         });
         let plan = estimator
-            .build_mod_search_plan(&item, "Standard", None, &base_stats)
+            .build_mod_search_plan(&item, None, &base_stats)
             .unwrap();
         assert_eq!(plan.search_type.as_deref(), Some("Expert Hexer's Robe"));
         let type_filters = plan.type_filters.type_filters.as_ref().unwrap().filters.clone();
@@ -1554,7 +1496,7 @@ mod tests {
             values: vec![5.0, 10.0],
         });
         let plan = estimator
-            .build_mod_search_plan(&item, "Standard", None, &BaseStatFilters::default())
+            .build_mod_search_plan(&item, None, &BaseStatFilters::default())
             .unwrap();
         // Life folds into a pseudo total (enabled); the fire damage mod matches by word overlap
         // with confidence ~0.48 (< 0.5), so it is sent disabled and excluded from the AND group.
@@ -1587,94 +1529,58 @@ mod tests {
             values: vec![30.0],
         });
         let all_plan = estimator
-            .build_mod_search_plan(&item, "Standard", None, &BaseStatFilters::default())
+            .build_mod_search_plan(&item, None, &BaseStatFilters::default())
             .unwrap();
         assert_eq!(all_plan.stat_group.filters.len(), 2);
         let selected: HashSet<usize> = [1].into_iter().collect();
         let selected_plan = estimator
-            .build_mod_search_plan(&item, "Standard", Some(&selected), &BaseStatFilters::default())
+            .build_mod_search_plan(&item, Some(&selected), &BaseStatFilters::default())
             .unwrap();
         // Only the cold resistance mod (index 1) matched; life wasn't selected.
         assert_eq!(selected_plan.stat_group.filters.len(), 1);
         assert_eq!(selected_plan.stat_group.filters[0].id, "explicit.stat_3515684682");
-        assert_ne!(all_plan.cache_key, selected_plan.cache_key);
+        let key = |plan: &ModSearchPlan| {
+            PriceEstimator::cache_key_for(&plan.and_query(), "Standard").unwrap()
+        };
+        assert_ne!(key(&all_plan), key(&selected_plan));
+        item.explicit_mods.reverse();
+        let reordered = estimator
+            .build_mod_search_plan(&item, Some(&selected), &BaseStatFilters::default())
+            .unwrap();
+        assert_ne!(key(&selected_plan), key(&reordered));
+        item.explicit_mods.reverse();
         // Deterministic across repeated builds with identical inputs.
         let again = estimator
-            .build_mod_search_plan(&item, "Standard", Some(&selected), &BaseStatFilters::default())
+            .build_mod_search_plan(&item, Some(&selected), &BaseStatFilters::default())
             .unwrap();
-        assert_eq!(selected_plan.cache_key, again.cache_key);
+        assert_eq!(key(&selected_plan), key(&again));
     }
 
-    // MARK: Summary cache key / pruning
+    // MARK: Market cache key / pruning
 
     #[test]
-    fn cache_key_is_deterministic_stable_for_same_inputs() {
-        let mut item = ParsedItem::new(Rarity::Rare, "Viper Ward", "Expert Hexer's Robe");
-        item.item_level = Some(78);
+    fn cache_key_tracks_wire_query_and_league() {
+        let mut item = ParsedItem::new(Rarity::Unique, "Unique", "Ring");
+        let key = |item: &ParsedItem| {
+            PriceEstimator::cache_key_for(&PriceEstimator::exact_query(item), "Standard").unwrap()
+        };
+        let first = key(&item);
         item.quality = Some(20);
-        item.explicit_mods = vec![
-            Mod {
-                text: "+45 to maximum Life".to_string(),
-                tier: None,
-                values: vec![45.0],
-            },
-            Mod {
-                text: "+30% to Cold Resistance".to_string(),
-                tier: None,
-                values: vec![30.0],
-            },
-        ];
-
-        let first = PriceEstimator::cache_key_for(&item, "Standard", "exact");
-        let second = PriceEstimator::cache_key_for(&item, "Standard", "exact");
-        assert_eq!(first, second);
-
-        // Mod order doesn't matter (mods are sorted before hashing, like Swift).
-        let mut reordered = item.clone();
-        reordered.explicit_mods.reverse();
-        assert_eq!(
-            first,
-            PriceEstimator::cache_key_for(&reordered, "Standard", "exact")
-        );
-
-        // Changing any key component changes the key.
+        assert_eq!(first, key(&item));
         assert_ne!(
             first,
-            PriceEstimator::cache_key_for(&item, "Hardcore", "exact")
+            PriceEstimator::cache_key_for(&PriceEstimator::exact_query(&item), "Hardcore").unwrap()
         );
-        assert_ne!(
-            first,
-            PriceEstimator::cache_key_for(
-                &item,
-                "Standard",
-                "similar:all:base:-,-,-,-,-,-,-,-,-,-,-:pseudo:"
-            )
-        );
-        let mut different_mod = item.clone();
-        different_mod.explicit_mods[0].text = "+50 to maximum Life".to_string();
-        assert_ne!(
-            first,
-            PriceEstimator::cache_key_for(&different_mod, "Standard", "exact")
-        );
-        let mut different_level = item.clone();
-        different_level.item_level = Some(80);
-        assert_ne!(
-            first,
-            PriceEstimator::cache_key_for(&different_level, "Standard", "exact")
-        );
-
-        // Key shape matches Swift (`price:league:mode:rarity:name:base:ilvl:gem:quality:corrupted:hash`).
-        assert!(first.starts_with("price:Standard:exact:Rare:Viper Ward:Expert Hexer's Robe:78:-:20:false:"));
-        let expected_hash = PriceEstimator::stable_hash("+30% to Cold Resistance|+45 to maximum Life");
-        assert!(first.ends_with(&format!(":{expected_hash}")));
+        item.name = "Different".to_string();
+        assert_ne!(first, key(&item));
     }
 
     #[test]
-    fn cache_key_includes_base_stats_and_pseudo_in_mode() {
+    fn cache_key_includes_base_stats_and_pseudo_filters() {
         let (estimator, _matcher) = test_estimator("cache-key");
         let item = life_item(Rarity::Rare, "Viper Ward", "Expert Hexer's Robe", Some("Body Armours"));
         let default_plan = estimator
-            .build_mod_search_plan(&item, "Standard", None, &BaseStatFilters::default())
+            .build_mod_search_plan(&item, None, &BaseStatFilters::default())
             .unwrap();
         let mut base_stats = BaseStatFilters::default();
         base_stats.dps = Some(RangeFilter {
@@ -1682,73 +1588,121 @@ mod tests {
             max: Some(200.0),
         });
         let stats_plan = estimator
-            .build_mod_search_plan(&item, "Standard", None, &base_stats)
+            .build_mod_search_plan(&item, None, &base_stats)
             .unwrap();
-        assert_ne!(default_plan.cache_key, stats_plan.cache_key);
-        assert!(default_plan
-            .cache_key
-            .contains(":similar:all:base:-,-,-,-,-,-,-,-,-,-,-:pseudo:pseudo.pseudo_total_life:"));
-        assert!(stats_plan
-            .cache_key
-            .contains(":similar:all:base:100.0-200.0,-,-,-,-,-,-,-,-,-,-:pseudo:pseudo.pseudo_total_life:"));
+        let key = |plan: &ModSearchPlan| {
+            PriceEstimator::cache_key_for(&plan.and_query(), "Standard").unwrap()
+        };
+        assert_ne!(key(&default_plan), key(&stats_plan));
+        assert!(key(&default_plan).contains("pseudo.pseudo_total_life"));
+        assert!(key(&stats_plan).contains("dps"));
+    }
+
+    fn sample_market() -> SearchAndFetchResult {
+        SearchAndFetchResult {
+            results: sample_summary("a", 5.0, "chaos").results,
+            total: 1,
+            search_id: "id".to_string(),
+            is_cached: false,
+            failed_fetch_batches: 0,
+        }
     }
 
     #[test]
-    fn cached_summary_sets_is_cached_and_expires() {
+    fn cached_market_uses_current_item_and_matches_and_expires() {
         let (estimator, _matcher) = test_estimator("cache");
-        let summary = sample_summary("a", 5.0, "chaos");
-        estimator.store_summary(&summary, "key", Duration::from_secs(60));
-        let cached = estimator.cached_summary("key").unwrap();
-        assert!(cached.is_cached);
-        assert_eq!(cached.median_price, Some(5.0));
-        assert_eq!(cached.currency, "chaos");
-        assert_ne!(cached.id, summary.id);
+        let market = sample_market();
+        estimator.store_market(&market, "key", Duration::from_secs(60));
+        let cached = estimator.cached_market("key").unwrap();
+        let item = life_item(Rarity::Rare, "Ring", "Gold Ring", Some("Rings"));
+        let plan = estimator
+            .build_mod_search_plan(&item, None, &BaseStatFilters::default())
+            .unwrap();
+        let summary = PriceEstimator::build_summary(
+            cached,
+            QueryMode::Similar,
+            "Standard",
+            &item,
+            plan.matched,
+            plan.unmatched,
+        );
+        assert!(summary.is_cached);
+        assert_eq!(summary.source_item.unwrap().name, item.name);
+        assert_eq!(summary.matched_mods, 1);
+        assert_eq!(summary.median_price, Some(5.0));
+        assert_eq!(summary.currency, "chaos");
 
-        estimator.store_summary(&summary, "expired", Duration::ZERO);
-        assert!(estimator.cached_summary("expired").is_none());
-        assert!(estimator.cached_summary("missing").is_none());
+        estimator.store_market(&market, "expired", Duration::ZERO);
+        assert!(estimator.cached_market("expired").is_none());
+        assert!(estimator.cached_market("missing").is_none());
     }
 
     #[test]
-    fn summary_cache_prunes_expired_then_oldest_past_limit() {
+    fn failed_batches_are_errors_or_uncached_partial_results() {
+        let ids = vec!["a".to_string(); MAX_FETCH_BATCH_SIZE + 1];
+        let failed = PriceEstimator::fetch_batches(&ids, |_| Err(TradeError::NoResults));
+        assert!(matches!(
+            failed,
+            Err(PriceError::FetchFailed(TradeError::NoResults))
+        ));
+        assert!(PriceEstimator::fetch_batches(&[], |_| unreachable!()).is_ok());
+        let (listings, failures) = PriceEstimator::fetch_batches(&ids, |batch| {
+            if batch.len() == 1 {
+                Err(TradeError::NoResults)
+            } else {
+                Ok(sample_summary("a", 5.0, "chaos").listings)
+            }
+        })
+        .unwrap();
+        assert_eq!(listings.len(), 1);
+        assert_eq!(failures, 1);
+        let (estimator, _) = test_estimator("partial");
+        let mut market = sample_market();
+        market.failed_fetch_batches = failures;
+        estimator.store_market(&market, "key", Duration::from_secs(60));
+        assert!(estimator.cached_market("key").is_none());
+    }
+
+    #[test]
+    fn market_cache_prunes_expired_then_oldest_past_limit() {
         let (estimator, _matcher) = test_estimator("prune");
-        let summary = sample_summary("a", 5.0, "chaos");
+        let market = sample_market();
         let base = Instant::now();
         {
-            let mut cache = estimator.summary_cache.lock().unwrap();
+            let mut cache = estimator.market_cache.lock().unwrap();
             // One expired entry + 200 live entries -> over the limit -> expired is dropped.
             cache.insert(
                 "expired".to_string(),
-                SummaryCacheEntry {
-                    summary: summary.clone(),
+                MarketCacheEntry {
+                    market: market.clone(),
                     expires_at: base,
                 },
             );
-            for index in 0..MAX_SUMMARY_CACHE_ENTRIES {
+            for index in 0..MAX_MARKET_CACHE_ENTRIES {
                 cache.insert(
                     format!("live-{index}"),
-                    SummaryCacheEntry {
-                        summary: summary.clone(),
+                    MarketCacheEntry {
+                        market: market.clone(),
                         expires_at: base + Duration::from_secs(60 + index as u64),
                     },
                 );
             }
-            PriceEstimator::prune_summary_cache(&mut cache);
-            assert_eq!(cache.len(), MAX_SUMMARY_CACHE_ENTRIES);
+            PriceEstimator::prune_market_cache(&mut cache);
+            assert_eq!(cache.len(), MAX_MARKET_CACHE_ENTRIES);
             assert!(!cache.contains_key("expired"));
         }
         {
-            let mut cache = estimator.summary_cache.lock().unwrap();
+            let mut cache = estimator.market_cache.lock().unwrap();
             // All live: one more forces dropping the earliest expiry.
             cache.insert(
                 "live-extra".to_string(),
-                SummaryCacheEntry {
-                    summary: summary.clone(),
+                MarketCacheEntry {
+                    market: market.clone(),
                     expires_at: base + Duration::from_secs(1_000),
                 },
             );
-            PriceEstimator::prune_summary_cache(&mut cache);
-            assert_eq!(cache.len(), MAX_SUMMARY_CACHE_ENTRIES);
+            PriceEstimator::prune_market_cache(&mut cache);
+            assert_eq!(cache.len(), MAX_MARKET_CACHE_ENTRIES);
             assert!(!cache.contains_key("live-0"));
             assert!(cache.contains_key("live-199"));
         }

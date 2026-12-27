@@ -11,12 +11,15 @@ use poe2holder_core::{
 };
 
 use crate::controls::{ButtonKind, PoButton, PoCheckbox};
+use crate::icons::{Icon, Icons};
 use crate::item_kit::{
     base_stat_cells_from_stats, base_stat_grid, rarity_color, BaseStatFilter, HighlightedModText,
 };
 use crate::primitives::{OrnamentRule, PoDiamond, PoTierBadge, SectionRule};
 use crate::theme::{ARMOUR, ENERGY_SHIELD, THEME};
-use crate::trade_query_editor::{strip_poe_trade_markup, trade_display_name, trade_mod_groups};
+use crate::trade_query_editor::{
+    strip_poe_trade_markup, trade_display_name, trade_mod_groups, SortDirection, TradeSort,
+};
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ItemCardStat {
@@ -29,6 +32,7 @@ pub struct ItemCardStat {
 pub struct ItemCardMod {
     pub text: String,
     pub tier: Option<i32>,
+    pub sort_key: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -52,6 +56,21 @@ pub struct ItemCardModToggles {
     pub enabled_indices: HashSet<usize>,
     pub on_toggle: EventHandler<usize>,
     pub on_set_all: EventHandler<bool>,
+}
+
+/// Optional result sorting (Trade tab only): clicking a sortable mod, base stat or the price
+/// re-runs the search sorted by that key.
+#[derive(Clone, PartialEq)]
+pub struct ItemCardSort {
+    pub active: Option<TradeSort>,
+    pub on_sort: EventHandler<String>,
+}
+
+pub fn sort_direction_icon(direction: SortDirection) -> Icons {
+    match direction {
+        SortDirection::Asc => Icons::ChevronUp,
+        SortDirection::Desc => Icons::ChevronDown,
+    }
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -128,7 +147,12 @@ impl ItemCardData {
                     .mods
                     .into_iter()
                     .zip(group.tiers)
-                    .map(|(text, tier)| ItemCardMod { text, tier })
+                    .zip(group.hashes)
+                    .map(|((text, tier), sort_key)| ItemCardMod {
+                        text,
+                        tier,
+                        sort_key,
+                    })
                     .collect(),
             })
             .collect();
@@ -255,6 +279,7 @@ fn parsed_mod_groups(item: &ParsedItem) -> Vec<ItemCardModGroup> {
             group.mods.push(ItemCardMod {
                 text: modifier.text,
                 tier: modifier.tier,
+                sort_key: None,
             });
         }
     }
@@ -273,6 +298,7 @@ pub fn extra_mods_group(extra_mods: &[String]) -> Vec<ItemCardModGroup> {
             .map(|text| ItemCardMod {
                 text: text.clone(),
                 tier: None,
+                sort_key: None,
             })
             .collect(),
     }]
@@ -394,6 +420,7 @@ pub fn ItemCard(
     #[props(default)] compact: bool,
     #[props(default)] stat_editor: Option<ItemCardStatEditor>,
     #[props(default)] mod_toggles: Option<ItemCardModToggles>,
+    #[props(default)] sort: Option<ItemCardSort>,
 ) -> Element {
     let ink = rarity_color(data.rarity);
     let compact_class = if compact { "rarity-panel--compact" } else { "" };
@@ -487,7 +514,7 @@ pub fn ItemCard(
             }
             if !stat_cells.is_empty() {
                 OrnamentRule {}
-                {base_stat_grid(&stat_cells, &stat_filters, stat_change)}
+                {base_stat_grid(&stat_cells, &stat_filters, stat_change, sort.as_ref())}
             }
             if !mod_groups.is_empty() {
                 div { class: "item-card__mods",
@@ -533,23 +560,64 @@ pub fn ItemCard(
                                                 }
                                             }
                                         }
-                                        None => rsx! {
-                                            div { key: "mod-{mod_index}", class: "mod-row mod-row--readonly",
-                                                PoDiamond {
-                                                    size: 5.0,
-                                                    filled: false,
-                                                    stroke: 2.0,
-                                                    class: "mod-row__bullet",
-                                                    color: "var(--text-faint)".to_string(),
-                                                }
-                                                div { class: "mod-row__body",
-                                                    HighlightedModText { text: modifier.text.clone() }
-                                                }
-                                                if let Some(tier) = modifier.tier {
-                                                    PoTierBadge { tier: Some(tier) }
-                                                }
+                                        None => {
+                                            let sortable = sort.as_ref().and_then(|sort| {
+                                                let key = modifier.sort_key.clone()?;
+                                                let active = sort
+                                                    .active
+                                                    .as_ref()
+                                                    .filter(|active| active.key == key)
+                                                    .map(|active| active.direction);
+                                                Some((key, active, sort.on_sort))
+                                            });
+                                            match sortable {
+                                                Some((key, active, on_sort)) => rsx! {
+                                                    button {
+                                                        key: "mod-{mod_index}",
+                                                        r#type: "button",
+                                                        class: "mod-row mod-row--sortable",
+                                                        onclick: move |_| on_sort.call(key.clone()),
+                                                        PoDiamond {
+                                                            size: 5.0,
+                                                            filled: false,
+                                                            stroke: 2.0,
+                                                            class: "mod-row__bullet",
+                                                            color: "var(--text-faint)".to_string(),
+                                                        }
+                                                        span { class: "mod-row__body",
+                                                            HighlightedModText { text: modifier.text.clone() }
+                                                        }
+                                                        if let Some(direction) = active {
+                                                            Icon {
+                                                                name: sort_direction_icon(direction),
+                                                                size: 11,
+                                                                class: "mod-row__sort-icon".to_string(),
+                                                            }
+                                                        }
+                                                        if let Some(tier) = modifier.tier {
+                                                            PoTierBadge { tier: Some(tier) }
+                                                        }
+                                                    }
+                                                },
+                                                None => rsx! {
+                                                    div { key: "mod-{mod_index}", class: "mod-row mod-row--readonly",
+                                                        PoDiamond {
+                                                            size: 5.0,
+                                                            filled: false,
+                                                            stroke: 2.0,
+                                                            class: "mod-row__bullet",
+                                                            color: "var(--text-faint)".to_string(),
+                                                        }
+                                                        div { class: "mod-row__body",
+                                                            HighlightedModText { text: modifier.text.clone() }
+                                                        }
+                                                        if let Some(tier) = modifier.tier {
+                                                            PoTierBadge { tier: Some(tier) }
+                                                        }
+                                                    }
+                                                },
                                             }
-                                        },
+                                        }
                                     }
                                 }
                             }
@@ -776,6 +844,16 @@ Elemental Damage: 0-0"#;
                     vec![Some(1), None, Some(2)],
                 ),
             ])),
+            mod_hashes: Some(std::collections::BTreeMap::from([
+                (
+                    "implicitMods".to_string(),
+                    vec![Some("stat.implicit.stat_a".to_string())],
+                ),
+                (
+                    "explicitMods".to_string(),
+                    vec![Some("stat.explicit.stat_1".to_string()), None, None],
+                ),
+            ])),
             ..Default::default()
         };
         let data = ItemCardData::from_fetched(&item);
@@ -786,6 +864,7 @@ Elemental Damage: 0-0"#;
             vec![ItemCardMod {
                 text: "+5 to all Attributes".to_string(),
                 tier: Some(3),
+                sort_key: Some("stat.implicit.stat_a".to_string()),
             }]
         );
         assert_eq!(
@@ -794,10 +873,12 @@ Elemental Damage: 0-0"#;
                 ItemCardMod {
                     text: "+10 to maximum Life".to_string(),
                     tier: Some(1),
+                    sort_key: Some("stat.explicit.stat_1".to_string()),
                 },
                 ItemCardMod {
                     text: "+25% to Fire Resistance".to_string(),
                     tier: Some(2),
+                    sort_key: None,
                 },
             ]
         );

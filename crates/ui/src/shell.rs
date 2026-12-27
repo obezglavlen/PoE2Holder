@@ -256,6 +256,9 @@ pub fn MainWindow(#[props(default)] backend: BackendHandle) -> Element {
             let backend = backend.clone();
             spawn(async move {
                 let state = backend.0.app_state().await;
+                crate::screens::SETTINGS_LEAGUE
+                    .signal()
+                    .set(Some(state.league.clone()));
                 app_state.set(Some(state));
                 let trusted = backend.0.check_accessibility().await;
                 accessibility_granted.set(trusted);
@@ -279,6 +282,24 @@ pub fn MainWindow(#[props(default)] backend: BackendHandle) -> Element {
             state.set(Some(current));
         }
     };
+
+    if let Some(warning) = app_state().and_then(|state| state.settings_warning) {
+        return rsx! {
+            div { class: "app-shell",
+                div { style: "display: flex; flex-direction: column; gap: 16px; padding: 16px; overflow-wrap: anywhere;",
+                    crate::item_kit::PoErrorBanner { message: warning }
+                    crate::controls::PoButton {
+                        onclick: move |_| {
+                            if let Some(state) = app_state.write().as_mut() {
+                                state.settings_warning = None;
+                            }
+                        },
+                        "Continue"
+                    }
+                }
+            }
+        };
+    }
 
     match app_state() {
         None => rsx! { div { class: "app-shell" } },

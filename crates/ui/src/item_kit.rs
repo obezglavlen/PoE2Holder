@@ -8,7 +8,10 @@ use poe2holder_core::{parsed_item_derived, Mod, ModType, ParsedItem, Rarity};
 
 use crate::backend::{BaseStatFilters, RangeFilter};
 use crate::controls::{ButtonKind, PoButton, PoCheckbox};
-use crate::item_card::{ItemCard, ItemCardData, ItemCardStat};
+use crate::item_card::{
+    sort_direction_icon, ItemCard, ItemCardData, ItemCardSort, ItemCardStat,
+};
+use crate::icons::Icon;
 use crate::primitives::{PoDiamond, PoTierBadge, SectionRule};
 use crate::theme::THEME;
 
@@ -532,10 +535,29 @@ fn base_stat_cells(item: Option<&ParsedItem>, indices: &[usize]) -> Vec<BaseStat
     base_stat_cells_from_stats(&ItemCardData::from_parsed(item).stats, indices)
 }
 
+/// Trade sort key for a base stat card label (`None` for non-sortable stats/properties).
+pub fn base_stat_sort_key(label: &str) -> Option<&'static str> {
+    match label {
+        "DPS" => Some("dps"),
+        "pDPS" => Some("pdps"),
+        "eDPS" => Some("edps"),
+        "Crit" => Some("crit"),
+        "APS" => Some("aps"),
+        "Armour" => Some("ar"),
+        "Evasion" => Some("ev"),
+        "ES" => Some("es"),
+        "Ward" => Some("ward"),
+        "Block" => Some("block"),
+        "Spirit" => Some("spirit"),
+        _ => None,
+    }
+}
+
 fn base_stat_cell_view(
     cell: &BaseStatCell,
     filters: &[BaseStatFilter],
     on_change: EventHandler<(usize, String, String)>,
+    sort: Option<&ItemCardSort>,
 ) -> Element {
     match cell {
         BaseStatCell::ReadOnly {
@@ -544,11 +566,40 @@ fn base_stat_cell_view(
             color,
         } => {
             let color = *color;
-            rsx! {
-                div { class: "item-card__stat",
-                    span { class: "item-card__stat-value", style: "color: {color};", "{value}" }
-                    span { class: "item-card__stat-label", "{label}" }
-                }
+            let sortable = sort.and_then(|sort| {
+                let key = base_stat_sort_key(label)?;
+                let active = sort
+                    .active
+                    .as_ref()
+                    .filter(|active| active.key == key)
+                    .map(|active| active.direction);
+                Some((key, active, sort.on_sort))
+            });
+            match sortable {
+                Some((key, active, on_sort)) => rsx! {
+                    button {
+                        r#type: "button",
+                        class: "item-card__stat item-card__stat--sortable",
+                        onclick: move |_| on_sort.call(key.to_string()),
+                        span { class: "item-card__stat-value", style: "color: {color};",
+                            "{value}"
+                            if let Some(direction) = active {
+                                Icon {
+                                    name: sort_direction_icon(direction),
+                                    size: 9,
+                                    class: "item-card__sort-icon".to_string(),
+                                }
+                            }
+                        }
+                        span { class: "item-card__stat-label", "{label}" }
+                    }
+                },
+                None => rsx! {
+                    div { class: "item-card__stat",
+                        span { class: "item-card__stat-value", style: "color: {color};", "{value}" }
+                        span { class: "item-card__stat-label", "{label}" }
+                    }
+                },
             }
         }
         BaseStatCell::Editable { index, label, color } => {
@@ -593,11 +644,12 @@ fn base_stat_cell_view(
     }
 }
 
-/// Shared item-card stat grid; editable cells render inline borderless min/max inputs.
+/// Shared item-card stat grid; editable cells render inline underlined min/max inputs.
 pub(crate) fn base_stat_grid(
     cells: &[BaseStatCell],
     filters: &[BaseStatFilter],
     on_change: EventHandler<(usize, String, String)>,
+    sort: Option<&ItemCardSort>,
 ) -> Element {
     let rows: Vec<Vec<&BaseStatCell>> = cells
         .chunks(3)
@@ -611,7 +663,7 @@ pub(crate) fn base_stat_grid(
                         if cell_index > 0 {
                             span { class: "item-card__stat-divider" }
                         }
-                        {base_stat_cell_view(*cell, filters, on_change)}
+                        {base_stat_cell_view(*cell, filters, on_change, sort)}
                     }
                 }
             }
@@ -635,7 +687,7 @@ pub fn BaseStatsEditorView(
     rsx! {
         div { class: "base-stats-editor",
             span { class: "base-stats__title", "Base stats" }
-            {base_stat_grid(&cells, &filters, on_change)}
+            {base_stat_grid(&cells, &filters, on_change, None)}
         }
     }
 }
@@ -778,6 +830,28 @@ pub fn AccessibilityGuideView(
 mod tests {
     use super::*;
     use crate::theme::{ARMOUR, ENERGY_SHIELD};
+
+    #[test]
+    fn base_stat_sort_keys_cover_only_filterable_stats() {
+        for (label, key) in [
+            ("DPS", "dps"),
+            ("pDPS", "pdps"),
+            ("eDPS", "edps"),
+            ("Crit", "crit"),
+            ("APS", "aps"),
+            ("Armour", "ar"),
+            ("Evasion", "ev"),
+            ("ES", "es"),
+            ("Ward", "ward"),
+            ("Block", "block"),
+            ("Spirit", "spirit"),
+        ] {
+            assert_eq!(base_stat_sort_key(label), Some(key), "{label}");
+        }
+        for label in ["Phys Dmg", "Elem Dmg", "Fire Res", "Tier", "Area", "Item Level"] {
+            assert_eq!(base_stat_sort_key(label), None, "{label}");
+        }
+    }
 
     #[test]
     fn highlighted_mod_text_splits_numbers() {

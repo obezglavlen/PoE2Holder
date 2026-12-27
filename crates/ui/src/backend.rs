@@ -102,7 +102,7 @@ pub trait Backend {
     fn read_clipboard_text(&self) -> BackendFuture<Option<String>>;
     fn copy_to_clipboard(&self, text: String) -> BackendFuture<()>;
     fn price_check(&self, payload: PriceCheckPayload) -> BackendFuture<Result<PriceSummary, String>>;
-    fn set_league(&self, league: String) -> BackendFuture<()>;
+    fn set_league(&self, league: String) -> BackendFuture<Result<(), String>>;
     fn open_trade_url(&self, league: String, search_id: Option<String>) -> BackendFuture<()>;
     fn scout_currencies(&self, league: &str) -> BackendFuture<Vec<Poe2ScoutCurrency>>;
     fn scout_price_history(
@@ -116,21 +116,26 @@ pub trait Backend {
     /// Frozen command `craft_cost` (`{ recipeId, league }`): chaos estimate + unpriced actions.
     fn craft_cost(&self, recipe_id: String, league: String) -> BackendFuture<CraftCostEstimate>;
     // Settings / onboarding / system (frozen contract in docs/IPC_CONTRACT.md).
-    fn set_auto_copy(&self, enabled: bool) -> BackendFuture<()>;
+    fn set_auto_copy(&self, enabled: bool) -> BackendFuture<Result<(), String>>;
     fn check_accessibility(&self) -> BackendFuture<bool>;
     fn open_accessibility_settings(&self) -> BackendFuture<()>;
     fn open_external(&self, url: String) -> BackendFuture<()>;
     fn pick_folder(&self) -> BackendFuture<Option<String>>;
     fn rescan_games(&self) -> BackendFuture<Vec<DiscoveryResult>>;
     fn validate_game_path(&self, path: String) -> BackendFuture<Option<DiscoveryResult>>;
-    fn save_game_discovery(&self, discovery: DiscoveryResult) -> BackendFuture<()>;
-    fn complete_onboarding(&self, discovery: DiscoveryResult) -> BackendFuture<()>;
-    fn clear_game_path(&self) -> BackendFuture<()>;
+    fn save_game_discovery(&self, discovery: DiscoveryResult) -> BackendFuture<Result<(), String>>;
+    fn complete_onboarding(&self, discovery: DiscoveryResult) -> BackendFuture<Result<(), String>>;
+    fn clear_game_path(&self) -> BackendFuture<Result<(), String>>;
     fn has_poesessid(&self) -> BackendFuture<bool>;
     /// Write-only secret: the value never comes back out of the backend.
     fn save_poesessid(&self, value: String) -> BackendFuture<Result<(), String>>;
     fn clear_poesessid(&self) -> BackendFuture<Result<(), String>>;
-    fn set_hotkey(&self, which: String, key: String, modifiers: i64) -> BackendFuture<()>;
+    fn set_hotkey(
+        &self,
+        which: String,
+        key: String,
+        modifiers: i64,
+    ) -> BackendFuture<Result<(), String>>;
     fn cache_size_bytes(&self) -> BackendFuture<u64>;
     fn clear_cache(&self) -> BackendFuture<()>;
     fn read_log(&self) -> BackendFuture<String>;
@@ -322,9 +327,9 @@ impl Backend for MockBackend {
         Box::pin(async {})
     }
 
-    fn set_league(&self, league: String) -> BackendFuture<()> {
+    fn set_league(&self, league: String) -> BackendFuture<Result<(), String>> {
         self.state.borrow_mut().league = league;
-        Box::pin(async {})
+        Box::pin(async { Ok(()) })
     }
 
     fn open_trade_url(&self, league: String, search_id: Option<String>) -> BackendFuture<()> {
@@ -413,9 +418,15 @@ impl Backend for MockBackend {
         Box::pin(async move { estimate })
     }
 
-    fn set_auto_copy(&self, enabled: bool) -> BackendFuture<()> {
-        self.state.borrow_mut().auto_copy_enabled = enabled;
-        Box::pin(async {})
+    fn set_auto_copy(&self, enabled: bool) -> BackendFuture<Result<(), String>> {
+        let mut state = self.state.borrow_mut();
+        if enabled && !state.auto_copy_supported {
+            return Box::pin(async {
+                Err("Copy the item in-game before pressing a hotkey.".to_owned())
+            });
+        }
+        state.auto_copy_enabled = enabled;
+        Box::pin(async { Ok(()) })
     }
 
     fn check_accessibility(&self) -> BackendFuture<bool> {
@@ -452,28 +463,28 @@ impl Backend for MockBackend {
         Box::pin(async move { result })
     }
 
-    fn save_game_discovery(&self, discovery: DiscoveryResult) -> BackendFuture<()> {
+    fn save_game_discovery(&self, discovery: DiscoveryResult) -> BackendFuture<Result<(), String>> {
         let mut state = self.state.borrow_mut();
         state.game_path = Some(discovery.game_path);
         state.log_path = discovery.log_path;
         state.prefix_path = discovery.prefix_path;
         state.is_setup_complete = true;
         drop(state);
-        Box::pin(async {})
+        Box::pin(async { Ok(()) })
     }
 
-    fn complete_onboarding(&self, discovery: DiscoveryResult) -> BackendFuture<()> {
+    fn complete_onboarding(&self, discovery: DiscoveryResult) -> BackendFuture<Result<(), String>> {
         self.save_game_discovery(discovery)
     }
 
-    fn clear_game_path(&self) -> BackendFuture<()> {
+    fn clear_game_path(&self) -> BackendFuture<Result<(), String>> {
         let mut state = self.state.borrow_mut();
         state.game_path = None;
         state.log_path = None;
         state.prefix_path = None;
         state.is_setup_complete = false;
         drop(state);
-        Box::pin(async {})
+        Box::pin(async { Ok(()) })
     }
 
     fn has_poesessid(&self) -> BackendFuture<bool> {
@@ -493,18 +504,43 @@ impl Backend for MockBackend {
         Box::pin(async { Ok(()) })
     }
 
-    fn set_hotkey(&self, which: String, key: String, modifiers: i64) -> BackendFuture<()> {
+    fn set_hotkey(
+        &self,
+        which: String,
+        key: String,
+        modifiers: i64,
+    ) -> BackendFuture<Result<(), String>> {
         let settings = HotkeySettings { key, modifiers };
         let mut state = self.state.borrow_mut();
+        if modifiers == 0
+            || settings.key.len() != 1
+            || !settings.key.as_bytes()[0].is_ascii_alphanumeric()
+        {
+            return Box::pin(async {
+                Err("Choose a supported key and at least one modifier.".to_owned())
+            });
+        }
+        for (action, binding) in [
+            ("priceCheck", &state.hotkey),
+            ("quickTrade", &state.quick_trade_hotkey),
+            ("itemCheck", &state.item_check_hotkey),
+            ("waystoneCheck", &state.waystone_check_hotkey),
+        ] {
+            if which != action
+                && binding.modifiers == modifiers
+                && binding.key.eq_ignore_ascii_case(&settings.key)
+            {
+                return Box::pin(async { Err("This shortcut is already assigned.".to_owned()) });
+            }
+        }
         match which.as_str() {
             "priceCheck" => state.hotkey = settings,
             "quickTrade" => state.quick_trade_hotkey = settings,
             "itemCheck" => state.item_check_hotkey = settings,
             "waystoneCheck" => state.waystone_check_hotkey = settings,
-            _ => {}
+            _ => return Box::pin(async { Err("Unknown hotkey action.".to_owned()) }),
         }
-        drop(state);
-        Box::pin(async {})
+        Box::pin(async { Ok(()) })
     }
 
     fn cache_size_bytes(&self) -> BackendFuture<u64> {
@@ -682,7 +718,9 @@ impl Backend for MockBackend {
             Some(entry) => {
                 let groups = mock_trade_metadata().filter_groups;
                 match entry.config {
-                    LiveSearchConfig::Trade(config) => Ok(config.build_query(&groups, None, None)),
+                    LiveSearchConfig::Trade(config) => {
+                        Ok(config.build_query(&groups, None, None, None))
+                    }
                     LiveSearchConfig::Item(config) => {
                         let mut trade = TradeSearchConfig {
                             league: config.league,
@@ -701,7 +739,7 @@ impl Backend for MockBackend {
                             trade.r#type = Some(config.item.base_type.clone());
                             trade.name_input = config.item.name.clone();
                         }
-                        Ok(trade.build_query(&groups, None, None))
+                        Ok(trade.build_query(&groups, None, None, None))
                     }
                 }
             }
@@ -1050,6 +1088,7 @@ fn mock_summary(payload: &PriceCheckPayload) -> PriceSummary {
         unmatched: Vec::new(),
         listings,
         is_cached: false,
+        failed_fetch_batches: 0,
     }
 }
 
@@ -1105,7 +1144,7 @@ mod tests {
         assert_eq!(backend.clipboard_text(), None);
         block_on(backend.copy_to_clipboard("hi".to_string()));
         assert_eq!(backend.clipboard_text().as_deref(), Some("hi"));
-        block_on(backend.set_league("Hardcore".to_string()));
+        block_on(backend.set_league("Hardcore".to_string())).unwrap();
         assert_eq!(block_on(backend.app_state()).league, "Hardcore");
         assert!(block_on(backend.price_check(PriceCheckPayload {
             league: "  ".to_string(),

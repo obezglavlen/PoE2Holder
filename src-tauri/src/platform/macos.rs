@@ -8,6 +8,7 @@ use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::sync::atomic::{AtomicI32, Ordering};
 
+use super::EXECUTABLE_NAMES;
 use crate::models::DiscoveryResult;
 
 // MARK: - Accessibility (ApplicationServices)
@@ -203,11 +204,6 @@ pub fn pick_folder() -> Option<String> {
 
 // MARK: - Game discovery (NivoVK / Steam)
 
-const EXECUTABLE_NAMES: [&str; 3] = [
-    "PathOfExileSteam.exe",
-    "PathOfExile2.exe",
-    "PathOfExile2_x64.exe",
-];
 const POE2_APP_ID: &str = "2694490";
 
 fn home_dir() -> PathBuf {
@@ -308,10 +304,7 @@ fn scan_nivovk_config() -> Vec<DiscoveryResult> {
         let Some(game_dir) = exe_path.parent() else {
             continue;
         };
-        let executable = exe_path
-            .file_name()
-            .and_then(|n| n.to_str())
-            .unwrap_or("");
+        let executable = exe_path.file_name().and_then(|n| n.to_str()).unwrap_or("");
         if let Some(result) = build_result(&infer_prefix(game_dir), game_dir, executable) {
             results.push(result);
         }
@@ -367,7 +360,10 @@ fn build_result(prefix: &Path, game_path: &Path, executable: &str) -> Option<Dis
         return None;
     }
     let log_path = game_path.join("logs/Client.txt");
-    let prefix_name = prefix.file_name().and_then(|name| name.to_str()).unwrap_or("");
+    let prefix_name = prefix
+        .file_name()
+        .and_then(|name| name.to_str())
+        .unwrap_or("");
     Some(DiscoveryResult {
         game_path: game_path.to_string_lossy().into_owned(),
         log_path: Some(log_path.to_string_lossy().into_owned()),
@@ -448,7 +444,11 @@ fn wine_path_to_posix(win_path: &str, prefix: &Path) -> String {
         return format!("/{rest}");
     }
     if drive == "c" {
-        return prefix.join("drive_c").join(rest).to_string_lossy().into_owned();
+        return prefix
+            .join("drive_c")
+            .join(rest)
+            .to_string_lossy()
+            .into_owned();
     }
     p
 }
@@ -472,10 +472,8 @@ mod tests {
 
     #[test]
     fn validate_game_path_accepts_a_folder_with_the_executable() {
-        let dir = std::env::temp_dir().join(format!(
-            "poe2holder-tauri-test-{}",
-            std::process::id()
-        ));
+        let dir =
+            std::env::temp_dir().join(format!("poe2holder-tauri-test-{}", std::process::id()));
         let _ = fs::create_dir_all(&dir);
         fs::write(dir.join("PathOfExile2.exe"), b"").unwrap();
         let result = validate_game_path(&dir.to_string_lossy()).expect("valid game path");

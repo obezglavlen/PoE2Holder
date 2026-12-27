@@ -13,14 +13,15 @@ use crate::backend::{
 use crate::commerce::TradeListingCard;
 use crate::controls::{sleep_ms, ButtonKind, PoButton, PoSelect};
 use crate::icons::{Icon, Icons};
+use crate::item_card::ItemCardSort;
 use crate::item_kit::{PoEmptyState, PoErrorBanner};
 use crate::primitives::PoActivity;
 use crate::primitives::SectionRule;
 use crate::screens::SETTINGS_LEAGUE;
 use crate::trade_query_editor::{
-    display_rarity, item_name_error, new_stat_row, resolve_item_name,
-    trade_search_config_from_query, trade_status_options, trade_status_title,
-    TradeFilterPanel, TradeNamePanel, TradeSearchConfigExt, TradeStatsPanel,
+    display_rarity, item_name_error, new_stat_row, next_sort, resolve_item_name,
+    trade_search_config_from_query, trade_status_options, trade_status_title, SortDirection,
+    TradeFilterPanel, TradeNamePanel, TradeSearchConfigExt, TradeSort, TradeStatsPanel,
 };
 
 /// Maximum listings fetched for a search (`maxFetchedListings = 20`, batches of 10).
@@ -63,6 +64,7 @@ struct TradeState {
     search_generation: Signal<u64>,
     results_league: Signal<String>,
     results_config: Signal<Option<TradeSearchConfig>>,
+    sort: Signal<Option<TradeSort>>,
     opening_trade_listing_id: Signal<Option<String>>,
     trade_error: Signal<Option<String>>,
     trade_request_token: Signal<u64>,
@@ -100,6 +102,7 @@ impl TradeState {
         self.has_searched.set(false);
         self.error_message.set(None);
         self.results_config.set(None);
+        self.sort.set(None);
         self.opening_trade_listing_id.set(None);
         self.trade_error.set(None);
         let next_token = *self.trade_request_token.peek() + 1;
@@ -195,12 +198,42 @@ impl TradeState {
         };
         let query = {
             let filter_groups = self.filter_groups.peek();
-            config.build_query(&filter_groups, None, None)
+            config.build_query(&filter_groups, None, None, None)
         };
-        self.execute_query(backend, config, query);
+        self.execute_query(backend, config, query, None, false);
     }
 
-    fn execute_query(mut self, backend: BackendHandle, config: TradeSearchConfig, query: TradeTabQuery) {
+    /// Re-run the current search sorted by `key` (cycle: desc -> asc -> default).
+    fn set_sort(mut self, backend: BackendHandle, key: String) {
+        let Some(config) = self.results_config.peek().clone() else {
+            return;
+        };
+        let next = next_sort(self.sort.peek().as_ref(), &key);
+        let is_default = |sort: Option<&TradeSort>| match sort {
+            None => true,
+            Some(sort) => sort.key == "price" && sort.direction == SortDirection::Asc,
+        };
+        if is_default(self.sort.peek().as_ref()) && is_default(next.as_ref()) {
+            self.sort.set(next);
+            return;
+        }
+        let query = {
+            let filter_groups = self.filter_groups.peek();
+            config.build_query(&filter_groups, None, None, next.as_ref())
+        };
+        self.execute_query(backend, config, query, next, true);
+    }
+
+    fn execute_query(
+        mut self,
+        backend: BackendHandle,
+        config: TradeSearchConfig,
+        query: TradeTabQuery,
+        sort: Option<TradeSort>,
+        keep_results: bool,
+    ) {
+        let prev_sort = self.sort.peek().clone();
+        self.sort.set(sort);
         let league = config.league.clone();
         let generation = *self.search_generation.peek() + 1;
         self.search_generation.set(generation);
@@ -211,8 +244,10 @@ impl TradeState {
         let next_token = *self.trade_request_token.peek() + 1;
         self.trade_request_token.set(next_token);
         self.has_searched.set(true);
-        self.results.set(Vec::new());
-        self.total_results.set(0);
+        if !keep_results {
+            self.results.set(Vec::new());
+            self.total_results.set(0);
+        }
         self.results_league.set(league.clone());
         self.results_config.set(Some(config));
 
@@ -223,6 +258,7 @@ impl TradeState {
                     if generation == *self.search_generation.peek() {
                         self.is_loading.set(false);
                         self.error_message.set(Some(message));
+                        self.sort.set(prev_sort.clone());
                     }
                     return;
                 }
@@ -253,6 +289,7 @@ impl TradeState {
                         if generation == *self.search_generation.peek() {
                             self.is_loading.set(false);
                             self.error_message.set(Some(message));
+                            self.sort.set(prev_sort.clone());
                         }
                         return;
                     }
@@ -335,15 +372,14 @@ impl TradeState {
                 (config, Some(query))
             }
         };
-        self.invalidate_search();
         if *self.league.peek() != config.league {
-            let league = config.league.clone();
-            self.league.set(league.clone());
-            let backend_league = backend.clone();
-            spawn(async move {
-                backend_league.0.set_league(league).await;
-            });
+            if let Err(error) = super::change_league(&backend, config.league.clone()).await {
+                self.error_message.set(Some(error));
+                return;
+            }
+            self.league.set(config.league.clone());
         }
+        self.invalidate_search();
         self.status.set(config.status.clone());
         let imported_input = config.name_input.trim().to_string();
         self.item_name.set(if imported_input.is_empty() {
@@ -368,7 +404,7 @@ impl TradeState {
         self.stat_count_min.set(config.stat_count_min.clone());
         self.filters_collapsed.set(false);
         match query_override {
-            Some(query) => self.execute_query(backend, config, query),
+            Some(query) => self.execute_query(backend, config, query, None, false),
             None => self.execute_search(backend),
         }
     }
@@ -391,6 +427,7 @@ pub fn TradeTab(
         search_generation: use_signal(|| 0u64),
         results_league: use_signal(String::new),
         results_config: use_signal(|| None::<TradeSearchConfig>),
+        sort: use_signal(|| None::<TradeSort>),
         opening_trade_listing_id: use_signal(|| None::<String>),
         trade_error: use_signal(|| None::<String>),
         trade_request_token: use_signal(|| 0u64),
@@ -411,10 +448,10 @@ pub fn TradeTab(
         imported_name_input: use_signal(|| None::<String>),
         imported_name: use_signal(|| None::<String>),
         imported_type: use_signal(|| None::<String>),
-        league: use_signal(|| "Standard".to_string()),
+        league: use_signal(|| SETTINGS_LEAGUE().unwrap_or_else(|| "Standard".to_string())),
     };
 
-    // Lazy-load metadata once when Trade is selected; sync league from app state.
+    // Lazy-load metadata once when Trade is selected.
     let active_now = trade_tab_active(active, &SELECTED_TAB());
     {
         let backend = backend.clone();
@@ -424,16 +461,6 @@ pub fn TradeTab(
             }
             let backend = backend.clone();
             spawn(async move {
-                let app = backend.0.app_state().await;
-                if !app.league.is_empty() && app.league != *state.league.peek() {
-                    let next = app.league.clone();
-                    let invalidate =
-                        *state.has_searched.peek() && *state.results_league.peek() != next;
-                    state.league.set(next);
-                    if invalidate {
-                        state.invalidate_search();
-                    }
-                }
                 if !*state.has_loaded.peek() && !*state.is_loading_metadata.peek() {
                     state.fetch_metadata(backend.clone()).await;
                 }
@@ -441,7 +468,7 @@ pub fn TradeTab(
         }));
     }
 
-    // Follow league changes made in Settings.
+    // Follow league changes made in Settings or by importing a live search.
     use_effect(move || {
         if let Some(next) = SETTINGS_LEAGUE() {
             if next != *state.league.peek() {
@@ -490,6 +517,7 @@ pub fn TradeTab(
     let results_league = (state.results_league)();
     let trade_error = (state.trade_error)();
     let opening = (state.opening_trade_listing_id)();
+    let sort_value = (state.sort)();
 
     let status_options = trade_status_options(&groups);
     let status_labels: Vec<String> = status_options
@@ -530,6 +558,13 @@ pub fn TradeTab(
             backend.0.copy_to_clipboard(text).await;
         });
     });
+    let backend_sort = backend.clone();
+    let card_sort = ItemCardSort {
+        active: sort_value.clone(),
+        on_sort: EventHandler::new(move |key: String| {
+            state.set_sort(backend_sort.clone(), key);
+        }),
+    };
 
     let filter_nodes: Vec<Element> = groups
         .iter()
@@ -606,7 +641,7 @@ pub fn TradeTab(
                     PoActivity { class: "po-activity--large".to_string() }
                 }
             }
-        } else if let Some(message) = error_message.clone() {
+        } else if let Some(message) = error_message.clone().filter(|_| results_value.is_empty()) {
             rsx! { PoErrorBanner { message } }
         } else {
             let cards: Vec<Element> = results_value
@@ -622,6 +657,7 @@ pub fn TradeTab(
                         TradeListingCard {
                             key: "{listing_key}",
                             listing: listing.clone(),
+                            sort: Some(card_sort.clone()),
                             on_open_trade: Some(EventHandler::new(on_open)),
                             trade_busy: opening.is_some(),
                             on_copy_whisper: Some(on_copy_whisper),
@@ -630,6 +666,9 @@ pub fn TradeTab(
                 })
                 .collect();
             rsx! {
+                if let Some(message) = error_message.clone() {
+                    PoErrorBanner { message }
+                }
                 div { class: "trade__results",
                     SectionRule {
                         title: format!(
@@ -739,10 +778,43 @@ mod tests {
     }
 
     #[test]
+    fn importing_a_search_updates_the_shared_and_persisted_league() {
+        fn app() -> Element {
+            let backend = consume_context::<BackendHandle>();
+            use_effect(move || {
+                TRADE_IMPORT.signal().set(Some(TradeImport::Config(config())));
+            });
+            rsx! { TradeTab { backend, active: Some(true) } }
+        }
+
+        let backend = BackendHandle::new(crate::backend::MockBackend::new());
+        let mut dom = VirtualDom::new(app);
+        dom.insert_any_root_context(Box::new(backend.clone()));
+        dom.rebuild_in_place();
+        dom.render_immediate_to_vec();
+        assert_eq!(dom.in_scope(ScopeId::ROOT, || SETTINGS_LEAGUE()), Some("Hardcore".into()));
+        dom.in_scope(ScopeId::ROOT, || {
+            spawn(async move {
+                assert_eq!(backend.0.app_state().await.league, "Hardcore");
+            });
+        });
+        dom.process_events();
+    }
+
+    #[test]
     fn trade_import_variants_clone_and_compare() {
         let import = TradeImport::Config(config());
         assert_eq!(import.clone(), import);
-        let query = build_trade_tab_query("online", None, None, &[], "and", "", &Default::default());
+        let query = build_trade_tab_query(
+            "online",
+            None,
+            None,
+            &[],
+            "and",
+            "",
+            &Default::default(),
+            None,
+        );
         let from_query = TradeImport::Query {
             league: "Standard".to_string(),
             query,

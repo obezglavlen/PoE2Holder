@@ -3,6 +3,16 @@
 
 use crate::models::DiscoveryResult;
 
+#[cfg(any(target_os = "macos", target_os = "windows", test))]
+const EXECUTABLE_NAMES: [&str; 3] = [
+    "PathOfExileSteam.exe",
+    "PathOfExile2.exe",
+    "PathOfExile2_x64.exe",
+];
+
+#[cfg(any(target_os = "windows", test))]
+mod windows_path;
+
 #[cfg(target_os = "macos")]
 mod macos;
 #[cfg(target_os = "macos")]
@@ -54,24 +64,33 @@ pub fn pick_folder() -> Option<String> {
 
 /// Opens an `https://` URL in the default browser; anything else is rejected.
 pub fn open_external(url: &str) -> Result<(), String> {
-    if !url.starts_with("https://") {
-        return Err("Only https URLs can be opened.".to_string());
+    let parsed = parse_https_url(url)?;
+    #[cfg(target_os = "windows")]
+    return windows::open_url(parsed.as_str());
+    #[cfg(not(target_os = "windows"))]
+    open_raw(parsed.as_str())
+}
+
+fn parse_https_url(url: &str) -> Result<url::Url, String> {
+    let invalid = || "Enter a valid HTTPS URL with a host.".to_owned();
+    let authority = url.strip_prefix("https://").ok_or_else(invalid)?;
+    if authority.starts_with(['/', '\\']) || url.chars().any(char::is_control) {
+        return Err(invalid());
     }
-    open_raw(url)
+    let parsed = url::Url::parse(url).map_err(|_| invalid())?;
+    if !parsed.has_host() {
+        return Err(invalid());
+    }
+    Ok(parsed)
 }
 
 /// Opens any URL / scheme with the OS handler (only for backend-constructed URLs).
+#[cfg(not(target_os = "windows"))]
 pub(crate) fn open_raw(target: &str) -> Result<(), String> {
     #[cfg(target_os = "macos")]
     let mut command = {
         let mut c = std::process::Command::new("open");
         c.arg(target);
-        c
-    };
-    #[cfg(target_os = "windows")]
-    let mut command = {
-        let mut c = std::process::Command::new("cmd");
-        c.args(["/C", "start", "", target]);
         c
     };
     #[cfg(not(any(target_os = "macos", target_os = "windows")))]
@@ -84,4 +103,26 @@ pub(crate) fn open_raw(target: &str) -> Result<(), String> {
         .spawn()
         .map(|_| ())
         .map_err(|error| format!("Could not open URL: {error}"))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn external_urls_require_https_and_a_valid_host() {
+        for invalid in [
+            "http://example.com",
+            "file:///tmp/test",
+            "https://",
+            "https:///missing-host",
+            "https://bad host",
+            "https://example.com/\0",
+            "https://example.com/\n",
+        ] {
+            assert!(parse_https_url(invalid).is_err(), "{invalid:?}");
+        }
+        let url = "https://example.com/trade?a=1&b=2";
+        assert_eq!(parse_https_url(url).unwrap().as_str(), url);
+    }
 }

@@ -15,9 +15,7 @@ pub struct TradeQuery {
 impl TradeQuery {
     /// Default sort: cheapest first.
     pub fn default_sort() -> SortCriteria {
-        SortCriteria {
-            price: "asc".to_string(),
-        }
+        SortCriteria::price("asc")
     }
 
     pub fn empty_status() -> StatusFilter {
@@ -267,10 +265,32 @@ pub struct RangeFilter {
     pub max: Option<f64>,
 }
 
-#[derive(Debug, Clone, PartialEq, Serialize)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct SortCriteria {
-    /// "asc" or "desc"
-    pub price: String,
+    pub key: String,
+    pub direction: String,
+}
+
+impl SortCriteria {
+    pub fn price(dir: &str) -> Self {
+        Self::field("price", dir)
+    }
+
+    pub fn field(key: &str, dir: &str) -> Self {
+        Self {
+            key: key.to_string(),
+            direction: dir.to_string(),
+        }
+    }
+}
+
+impl Serialize for SortCriteria {
+    fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        use serde::ser::SerializeMap;
+        let mut map = serializer.serialize_map(Some(1))?;
+        map.serialize_entry(&self.key, &self.direction)?;
+        map.end()
+    }
 }
 
 #[cfg(test)]
@@ -352,5 +372,21 @@ mod tests {
 
         let raw = serde_json::to_string(&value).unwrap();
         assert!(!raw.contains("null"));
+    }
+
+    #[test]
+    fn stat_sort_serializes_as_a_single_key_map() {
+        let query = TradeQuery {
+            query: QueryBody {
+                status: Some(TradeQuery::empty_status()),
+                ..Default::default()
+            },
+            sort: SortCriteria::field("stat.explicit.stat_3299347043", "desc"),
+        };
+        let value = serde_json::to_value(&query).unwrap();
+        assert_eq!(
+            value["sort"],
+            json!({"stat.explicit.stat_3299347043": "desc"})
+        );
     }
 }

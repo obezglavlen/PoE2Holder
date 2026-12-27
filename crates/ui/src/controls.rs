@@ -88,31 +88,6 @@ pub fn PoField(
     }
 }
 
-/// Multi-line text input in the Reliquary well style (`PoTextEditor`).
-#[component]
-pub fn PoTextEditor(
-    #[props(default)] value: String,
-    #[props(default)] placeholder: String,
-    #[props(default = 64.0)] min_height: f64,
-    #[props(default)] aria_label: String,
-    #[props(default)] class: String,
-    oninput: EventHandler<String>,
-) -> Element {
-    rsx! {
-        div { class: "po-editor po-well {class}",
-            textarea {
-                class: "po-editor__input",
-                style: "min-height: {min_height}px;",
-                value: "{value}",
-                placeholder: "{placeholder}",
-                "aria-label": "{aria_label}",
-                spellcheck: "false",
-                oninput: move |e| oninput.call(e.value()),
-            }
-        }
-    }
-}
-
 /// 16×16 checkbox socket visual (`PoCheckboxView`); the clickable row carries the
 /// `role="checkbox"` / `aria-checked` state.
 #[component]

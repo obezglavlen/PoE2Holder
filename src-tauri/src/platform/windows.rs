@@ -1,5 +1,10 @@
 //! Windows platform glue (initial thin version).
 
+use std::ptr::null;
+
+use windows_sys::Win32::UI::Shell::ShellExecuteW;
+use windows_sys::Win32::UI::WindowsAndMessaging::SW_SHOWNORMAL;
+
 use crate::models::DiscoveryResult;
 
 /// Windows has no Accessibility trust prompt; synthesized input is governed by UIPI instead.
@@ -34,9 +39,28 @@ pub fn discover() -> Vec<DiscoveryResult> {
     Vec::new()
 }
 
-pub fn validate_game_path(_path: &str) -> Option<DiscoveryResult> {
-    // todo: accept a folder containing PathOfExileSteam.exe / PathOfExile2.exe.
-    None
+pub use super::windows_path::validate_game_path;
+
+pub fn open_url(url: &str) -> Result<(), String> {
+    let target: Vec<u16> = url.encode_utf16().chain([0]).collect();
+    // ShellExecuteW receives the URL as one UTF-16 string with no command-line arguments.
+    let result = unsafe {
+        ShellExecuteW(
+            std::ptr::null_mut(),
+            null(),
+            target.as_ptr(),
+            null(),
+            null(),
+            SW_SHOWNORMAL,
+        )
+    };
+    if result as isize <= 32 {
+        return Err(format!(
+            "Could not open URL (ShellExecuteW error {}).",
+            result as isize
+        ));
+    }
+    Ok(())
 }
 
 pub fn pick_folder() -> Option<String> {

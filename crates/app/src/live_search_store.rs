@@ -13,8 +13,7 @@
 
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::fs;
-use std::io::Write;
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 
@@ -28,7 +27,7 @@ use uuid::Uuid;
 use crate::base_stats::{compact_number, BaseStatFilter, BaseStatFilters};
 use crate::live_search::{LiveSearchManager, SessionProvider};
 use crate::logger::log;
-use crate::paths::app_support_dir;
+use crate::paths::{app_support_dir, atomic_write};
 use crate::price_estimator::{
     ItemSearchPlanResult, PriceError, PriceEstimator, PriceMath, QueryMode,
 };
@@ -827,6 +826,7 @@ pub struct LiveSearchStore {
     make_manager: MakeManagerFn,
     start_live: StartLiveFn,
     storage_url: Option<PathBuf>,
+    save_lock: Mutex<()>,
     stats_cache: Mutex<Option<Vec<StatEntry>>>,
 }
 
@@ -900,6 +900,7 @@ impl LiveSearchStore {
             make_manager: hooks.make_manager,
             start_live: hooks.start_live,
             storage_url,
+            save_lock: Mutex::new(()),
             stats_cache: Mutex::new(None),
         }
     }
@@ -967,6 +968,9 @@ impl LiveSearchStore {
         let Some(storage_url) = &self.storage_url else {
             return;
         };
+        // Capture the snapshot under the same lock as the write so a delayed
+        // save cannot overwrite a newer snapshot.
+        let _save = self.save_lock.lock().unwrap_or_else(|e| e.into_inner());
         let configs: Vec<LiveSearchConfig> = self
             .entries()
             .iter()
@@ -1262,37 +1266,10 @@ impl LiveSearchStore {
     }
 }
 
-/// Write temp file in the same directory, fsync, then rename over the target.
-fn atomic_write(path: &Path, data: &[u8]) -> std::io::Result<()> {
-    let dir = path
-        .parent()
-        .ok_or_else(|| std::io::Error::other("missing parent directory"))?;
-    fs::create_dir_all(dir)?;
-    let file_name = path
-        .file_name()
-        .and_then(|name| name.to_str())
-        .unwrap_or("live_searches.json");
-    let temp_path = dir.join(format!(".{file_name}.tmp-{}", Uuid::new_v4()));
-    let write_result = (|| -> std::io::Result<()> {
-        let mut file = fs::File::create(&temp_path)?;
-        file.write_all(data)?;
-        file.sync_all()?;
-        Ok(())
-    })();
-    if let Err(error) = write_result {
-        let _ = fs::remove_file(&temp_path);
-        return Err(error);
-    }
-    if let Err(error) = fs::rename(&temp_path, path) {
-        let _ = fs::remove_file(&temp_path);
-        return Err(error);
-    }
-    Ok(())
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::path::Path;
     use std::sync::atomic::{AtomicUsize, Ordering};
 
     use crate::live_search::{LiveSearchStatus, SessionProvider, MISSING_SESSION_MESSAGE};

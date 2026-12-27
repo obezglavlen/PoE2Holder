@@ -3,12 +3,12 @@
 use std::collections::HashSet;
 
 use dioxus::prelude::*;
-use poe2holder_core::{ItemParser, ParsedItem, Rarity};
+use poe2holder_core::{ItemParser, ParsedItem};
 
 use crate::backend::{
-    AppState, BackendHandle, BaseStatFilters, Poe2ScoutPricePoint, PriceCheckPayload, PriceSummary,
+    AppState, BackendHandle, BaseStatFilters, PriceCheckPayload, PriceSummary,
 };
-use crate::commerce::PriceSummaryView;
+use crate::commerce::{load_price_history, PriceHistory, PriceSummaryView};
 use crate::controls::{ButtonKind, PoButton};
 use crate::icons::{Icon, Icons};
 use crate::item_card::{
@@ -32,8 +32,7 @@ struct PriceCheckState {
     is_loading: Signal<bool>,
     error: Signal<Option<String>>,
     search_generation: Signal<u64>,
-    history: Signal<Vec<Poe2ScoutPricePoint>>,
-    history_currency: Signal<String>,
+    history: Signal<PriceHistory>,
 }
 
 impl PriceCheckState {
@@ -51,7 +50,7 @@ impl PriceCheckState {
         is_loading.set(false);
         price_summary.set(None);
         error.set(None);
-        history.set(Vec::new());
+        history.set(PriceHistory::Hidden);
     }
 
     fn clear(self) {
@@ -73,7 +72,7 @@ impl PriceCheckState {
         base_stat_filters.set(BaseStatFilter::hydrated(None));
         price_summary.set(None);
         error.set(None);
-        history.set(Vec::new());
+        history.set(PriceHistory::Hidden);
     }
 
     fn paste(self, backend: &BackendHandle, show_errors: bool) {
@@ -114,7 +113,7 @@ impl PriceCheckState {
             parsed_item.set(Some(item));
             price_summary.set(None);
             error.set(None);
-            history.set(Vec::new());
+            history.set(PriceHistory::Hidden);
         });
     }
 
@@ -153,7 +152,6 @@ impl PriceCheckState {
             mut error,
             mut search_generation,
             mut history,
-            mut history_currency,
         } = self;
         let Some(item) = parsed_item() else {
             return;
@@ -168,7 +166,7 @@ impl PriceCheckState {
         is_loading.set(true);
         error.set(None);
         price_summary.set(None);
-        history.set(Vec::new());
+        history.set(PriceHistory::Hidden);
 
         let payload = PriceCheckPayload {
             item: item.clone(),
@@ -186,27 +184,10 @@ impl PriceCheckState {
             }
             match result {
                 Ok(summary) => {
-                    let history_item = summary.source_item.clone().unwrap_or(item);
-                    let want_history =
-                        matches!(history_item.rarity, Rarity::Unique | Rarity::Currency);
-                    let points = if want_history {
-                        backend
-                            .0
-                            .scout_price_history(&history_item, &summary.league, "divine")
-                            .await
-                            .unwrap_or_default()
-                    } else {
-                        Vec::new()
-                    };
-                    if generation != search_generation() {
-                        return;
-                    }
-                    if want_history {
-                        history_currency.set("Divine Orb".to_string());
-                    }
-                    history.set(points);
+                    let league = summary.league.clone();
                     price_summary.set(Some(summary));
                     is_loading.set(false);
+                    load_price_history(backend, item, league, history, search_generation, generation).await;
                 }
                 Err(message) => {
                     error.set(Some(message));
@@ -222,7 +203,7 @@ impl PriceCheckState {
 #[component]
 pub fn PriceCheckTab(#[props(default)] backend: BackendHandle) -> Element {
     let mut app_state = use_signal(AppState::default);
-    let mut league = use_signal(|| "Standard".to_string());
+    let league = use_signal(|| SETTINGS_LEAGUE().unwrap_or_else(|| "Standard".to_string()));
     {
         let initialized = use_hook(|| std::rc::Rc::new(std::cell::Cell::new(false)));
         let backend = backend.clone();
@@ -233,9 +214,6 @@ pub fn PriceCheckTab(#[props(default)] backend: BackendHandle) -> Element {
             let backend = backend.clone();
             spawn(async move {
                 let state = backend.0.app_state().await;
-                if !state.league.is_empty() {
-                    league.set(state.league.clone());
-                }
                 app_state.set(state);
             });
         });
@@ -247,8 +225,7 @@ pub fn PriceCheckTab(#[props(default)] backend: BackendHandle) -> Element {
     let is_loading = use_signal(|| false);
     let error = use_signal(|| None::<String>);
     let search_generation = use_signal(|| 0u64);
-    let history = use_signal(Vec::<Poe2ScoutPricePoint>::new);
-    let history_currency = use_signal(String::new);
+    let history = use_signal(PriceHistory::default);
 
     let state = PriceCheckState {
         league,
@@ -260,7 +237,6 @@ pub fn PriceCheckTab(#[props(default)] backend: BackendHandle) -> Element {
         error,
         search_generation,
         history,
-        history_currency,
     };
 
     use_effect(move || {
@@ -363,7 +339,6 @@ pub fn PriceCheckTab(#[props(default)] backend: BackendHandle) -> Element {
                     PriceSummaryView {
                         summary,
                         history: history(),
-                        history_currency: history_currency(),
                         on_open_trade: move |(target_league, search_id): (String, Option<String>)| {
                             let backend = backend_trade.clone();
                             spawn(async move {

@@ -33,9 +33,9 @@ the UI never touches backend services directly.
 
 | Command | JS args | Returns | Notes |
 |---|---|---|---|
-| `app_state` | — | `AppState` | Snapshot for UI mount. `leagues` comes from the trade league cache or the `Standard`/`Hardcore` fallback (current league first if missing). |
-| `set_league` | `{ league }` | `null` | Persists the league. |
-| `set_auto_copy` | `{ enabled }` | `null` | Persists the auto-copy toggle. |
+| `app_state` | — | `AppState` | Snapshot for UI mount. Optional `settingsWarning` reports a settings load or recovery failure. `leagues` comes from the trade league cache or the `Standard`/`Hardcore` fallback (current league first if missing). |
+| `set_league` | `{ league }` | `Result<null, string>` | Persists the league. |
+| `set_auto_copy` | `{ enabled }` | `Result<null, string>` | Persists the auto-copy toggle. Rejects unsupported or unsuccessful changes. |
 | `check_accessibility` | — | `bool` | macOS `AXIsProcessTrusted()`; `true` on Windows. |
 | `open_accessibility_settings` | — | `null` | Opens the macOS Accessibility privacy pane (no-op elsewhere). |
 | `open_external` | `{ url }` | `null` | Opens an **https** URL in the default browser. Non-`https://` URLs are rejected (logged, not opened). |
@@ -44,13 +44,13 @@ the UI never touches backend services directly.
 | `pick_folder` | — | `string \| null` | Native folder picker; `null` if cancelled. |
 | `rescan_games` | — | `DiscoveryResult[]` | Re-runs game install discovery. |
 | `validate_game_path` | `{ path }` | `DiscoveryResult \| null` | Validates a manual path; `null` when not a PoE2 install. |
-| `save_game_discovery` | `{ discovery }` | `null` | Persists `gamePath`/`logPath`/`prefixPath` and marks setup complete. |
-| `complete_onboarding` | `{ discovery }` | `null` | Same persistence as `save_game_discovery` (marks setup complete). |
-| `clear_game_path` | — | `null` | Clears game/log/prefix path and setup-complete flag. |
+| `save_game_discovery` | `{ discovery }` | `Result<null, string>` | Persists `gamePath`/`logPath`/`prefixPath` and marks setup complete. |
+| `complete_onboarding` | `{ discovery }` | `Result<null, string>` | Same persistence as `save_game_discovery` (marks setup complete). |
+| `clear_game_path` | — | `Result<null, string>` | Clears game/log/prefix path and setup-complete flag. |
 | `has_poesessid` | — | `bool` | Non-secret `DataStore::has_poesessid` flag (never reads the secret). |
-| `save_poesessid` | `{ value }` | `Result<null, string>` | Stores the POESESSID in the OS secret store. Value-free error string. On success sets `hasPoesessid = true` and stops all live searches (`stop_all`, clearing cached sessions); on failure leaves the flag unchanged. A blank value deletes the entry (and sets `hasPoesessid = false`). |
-| `clear_poesessid` | — | `Result<null, string>` | Deletes the POESESSID (takes no arguments). On success/not-found sets `hasPoesessid = false` and stops all live searches (`stop_all`, clearing cached sessions); on error leaves the flag unchanged. |
-| `set_hotkey` | `{ which, key, modifiers }` | `null` | Persists one hotkey and re-registers global shortcuts. `which` ∈ `"priceCheck" \| "quickTrade" \| "itemCheck" \| "waystoneCheck"`; `key` is a single character (e.g. `"d"`); `modifiers` is the Swift `NSEvent.ModifierFlags` bitmask (option `1_048_576`, control `524_288`, command `262_144`, shift `131_072`). |
+| `save_poesessid` | `{ value }` | `Result<null, string>` | Stores the POESESSID in the OS secret store. Value-free error string. A successful secret-store change stops all live searches and updates the saved flag. A separate settings write failure reports that the account changed but the flag could not be saved. A blank value deletes the entry (and sets `hasPoesessid = false`). |
+| `clear_poesessid` | — | `Result<null, string>` | Deletes the POESESSID (takes no arguments). On success/not-found stops all live searches and saves `hasPoesessid = false`. A settings write failure reports the partial update. |
+| `set_hotkey` | `{ which, key, modifiers }` | `Result<null, string>` | Registers and saves one hotkey. Rejects unsupported shortcuts, conflicts and registration or save failures, keeping the previous binding. `which` ∈ `"priceCheck" \| "quickTrade" \| "itemCheck" \| "waystoneCheck"`; `key` is a single character (e.g. `"d"`); `modifiers` is the Swift `NSEvent.ModifierFlags` bitmask (option `1_048_576`, control `524_288`, command `262_144`, shift `131_072`). |
 | `cache_size_bytes` | — | `u64` | Total size of cache files on disk. |
 | `clear_cache` | — | `null` | Deletes all cached trade/price data (keeps live searches). |
 | `read_log` | — | `string` | Last 200 000 characters of `app.log` (empty string when missing). |
@@ -65,7 +65,7 @@ the UI never touches backend services directly.
 | `scout_currencies` | `{ league }` | `Poe2ScoutCurrency[]` | League currency list (core fallback when the fetch fails). |
 | `scout_items` | `{ league }` | `Result<Poe2ScoutItem[], string>` | Scout tracked items; rejects when the fetch fails. |
 | `scout_price_history` | `{ itemId, league, referenceCurrency }` | `Result<Poe2ScoutPricePoint[], string>` | `logCount = 48`; rejects on fetch/decode error. |
-| `set_history_currency` | `{ currency }` | `null` | Persists the reference currency apiId (default `"divine"`). |
+| `set_history_currency` | `{ currency }` | `Result<null, string>` | Persists the reference currency apiId (default `"divine"`). |
 | `trade_metadata` | — | `Result<TradeMetadata, string>` | `/data/filters`, `/data/stats`, `/data/items` (cached); rejects with a readable error. |
 | `trade_search` | `{ league, query }` | `Result<TradeSearchResult, string>` | `query` is a `TradeTabQuery` (shape below); rejects on network/API error. |
 | `trade_fetch` | `{ ids, searchId }` | `Result<FetchedListing[], string>` | Public fetch only (`session = None`); batches of ≤ 10 ids (trade API limit); rejects on error. |
@@ -131,16 +131,20 @@ directly. Core types whose JSON already matches this contract (`ParsedItem`, `Ra
   "league": "Standard",
   "leagues": ["Standard", "Hardcore"],
   "autoCopyEnabled": true,
+  "autoCopySupported": true,
+  "hotkeyErrors": {},
   "accessibilityTrusted": false,
   "hotkey": { "key": "d", "modifiers": 1572864 },
   "quickTradeHotkey": { "key": "s", "modifiers": 1572864 },
   "itemCheckHotkey": { "key": "c", "modifiers": 1572864 },
   "waystoneCheckHotkey": { "key": "w", "modifiers": 1572864 },
   "hasPoesessid": false,
-  "priceHistoryCurrency": "divine"
+  "priceHistoryCurrency": "divine",
+  "settingsWarning": null
 }
 ```
 
+- `hotkeyErrors` maps action labels to startup registration errors.
 - `hotkey` objects are `HotkeySettings` from `poe2holder-core`: `{ key: string, modifiers: i64 }`.
   Defaults: price check `d`, quick trade `s`, item check `c`, waystone check `w`, each with
   modifiers `1_048_576 | 524_288` (option + control; on Windows treat the same bitmask as
@@ -214,11 +218,13 @@ older JSON with only `gamePath`/`logPath`/`prefixPath` still deserialises (`conf
   "matched": [ /* ModMatch[] */ ],
   "unmatched": [ /* Mod[] */ ],
   "listings": [ /* FetchedListing[] */ ],
-  "isCached": false
+  "isCached": false,
+  "failedFetchBatches": 0
 }
 ```
 
 - `queryMode`: `"exact" | "similar" | "relaxed"`.
+- `failedFetchBatches` counts failed listing requests in a partial estimate. Partial estimates bypass the cache.
 - `currencyLabel`: human-readable label for `currency` (`"Divine"`, `"Chaos"`, ...).
 - `PricedResult`: `{ id: string, listing: FetchedListing, chaosValue: number | null,
   whisper: string | null }`.
@@ -238,6 +244,7 @@ older JSON with only `gamePath`/`logPath`/`prefixPath` still deserialises (`conf
     "explicitMods": null, "implicitMods": null, "enchantMods": null, "craftedMods": null,
     "fracturedMods": null, "runeMods": null, "desecratedMods": null, "mutatedMods": null,
     "modTiers": null,
+    "modHashes": null,
     "sockets": null, "stackSize": null, "maxStackSize": null
   },
   "listing": {
@@ -257,6 +264,9 @@ older JSON with only `gamePath`/`logPath`/`prefixPath` still deserialises (`conf
   `"craftedMods"`, ...); each value is an array aligned with that key's mod descriptions,
   holding `Option<i32>` tiers (`null` when the listing carries no tier, e.g. legacy string
   mods or untiered mods).
+- `FetchedItem.modHashes` mirrors `modTiers` but holds each mod's trade sort hash
+  (`stat.<domain>.<id>`, `null` when absent or not a `stat.*` hash); it is the sort key used for
+  modifier sorting on the Trade tab.
 - `FetchedListing` is accepted as a command argument for `listing_trade_url` and
   `live_search_listing_trade_url`; only `listing.account.name` (seller) and listing identity are
   used for the URL.
@@ -317,6 +327,10 @@ Used as the `trade_search` argument and returned by `live_search_import_config`:
   `stats[].type` is `"and" | "or" | "count"`; `stats[].value` (count mode only) is
   `{ min: number, max?: number }`.
 - `filters` is a map `groupId -> { filters: { filterId: { option?, min?, max?, input? } } }`.
+- `sort` is a single-key map: `{ key: "asc" | "desc" }` where `key` is `price`, a base-stat
+  key (`dps`, `pdps`, `edps`, `ar`, `ev`, `es`, `crit`, `aps`, `ward`, `block`, `spirit`), or a
+  modifier hash such as `stat.explicit.stat_3299347043`. The default request is
+  `{ "price": "asc" }`.
 
 ### `LiveSearchEntryView` (also the `live_search:snapshot` payload element)
 
@@ -403,12 +417,10 @@ or `config` = `{ "item": { /* ItemSearchConfig */ } }`.
 - When auto-copy is enabled and Accessibility permission is missing, the hotkey emits the panel
   payload with `needsAccessibilityPermission: true`, `item: null`, `error: null` (and opens the
   Accessibility prompt/settings).
-- **Windows (UIPI):** if Path of Exile 2 runs elevated (Run as administrator) while PoE2 Holder
-  does not, synthesized input (auto-copy) and hotkeys are blocked by Windows integrity levels.
-  The app deliberately does **not** elevate itself; the user must run both at the same integrity
-  level (or keep auto-copy off and copy manually + press Paste).
-- **Windows discovery/auto-copy** are stubbed in this initial shell (`rescan_games` returns `[]`;
-  auto-copy hotkey reports a clear "auto-copy unavailable" error) — see `src-tauri/src/platform/`.
+- **Windows** uses the current clipboard regardless of saved auto-copy preferences. Copy the item
+  in-game before pressing a hotkey. `autoCopySupported` and `autoCopyEnabled` are both false.
+  Manual selection accepts folders containing `PathOfExileSteam.exe`, `PathOfExile2.exe` or `PathOfExile2_x64.exe` and
+  derives `logs/Client.txt`. Automatic discovery still returns an empty list.
 - **macOS panels** are converted to non-activating `NSPanel`s via `tauri-nspanel`
   (`nonactivating`, floating level, joins all spaces, full-screen auxiliary, stationary) so they
   float over the fullscreen game without stealing focus.

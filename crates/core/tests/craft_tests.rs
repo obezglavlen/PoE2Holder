@@ -6,9 +6,19 @@ use poe2holder_core::item::{ParsedItem, Rarity};
 #[test]
 fn default_recipes_have_expected_count_and_ids() {
     let recipes = default_recipes();
-    assert_eq!(recipes.len(), 7);
+    assert_eq!(recipes.len(), 6);
     assert_eq!(recipes[0].id, "magic_to_rare");
-    assert_eq!(recipes[6].id, "corrupt_item");
+    let magic_steps: Vec<_> = recipes[0]
+        .steps
+        .iter()
+        .map(|step| (step.action.as_str(), step.quantity))
+        .collect();
+    assert_eq!(
+        magic_steps,
+        vec![("Orb of Augmentation", 1), ("Regal Orb", 1), ("Exalted Orb", 3)]
+    );
+    assert!(recipes.iter().all(|recipe| recipe.id != "craft_suffix_prefix"));
+    assert_eq!(recipes[5].id, "corrupt_item");
 }
 
 #[test]
@@ -18,7 +28,7 @@ fn matching_recipes_filters_by_rarity_and_base_type() {
     let magic = ParsedItem::new(Rarity::Magic, "Shattering", "Gold Ring");
     let normal = ParsedItem::new(Rarity::Normal, "Plain", "Gold Ring");
 
-    assert_eq!(matching_recipes(&recipes, &rare).len(), 5);
+    assert_eq!(matching_recipes(&recipes, &rare).len(), 4);
     assert_eq!(
         matching_recipes(&recipes, &magic)
             .iter()

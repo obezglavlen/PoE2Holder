@@ -2,8 +2,27 @@
 
 use dioxus::prelude::*;
 
-/// League selected in Settings; always-mounted tabs watch it so their searches follow Settings.
+/// Current league shared by Settings, Trade, Price Check and Craft.
 pub static SETTINGS_LEAGUE: GlobalSignal<Option<String>> = Signal::global(|| None);
+
+static SAVING_LEAGUE: GlobalSignal<bool> = Signal::global(|| false);
+
+async fn change_league(
+    backend: &crate::backend::BackendHandle,
+    league: String,
+) -> Result<(), String> {
+    let mut saving = SAVING_LEAGUE.signal();
+    if *saving.peek() {
+        return Err("A league change is already in progress.".into());
+    }
+    saving.set(true);
+    let result = backend.0.set_league(league.clone()).await;
+    if result.is_ok() {
+        SETTINGS_LEAGUE.signal().set(Some(league));
+    }
+    saving.set(false);
+    result
+}
 
 pub mod craft;
 pub mod item_info;

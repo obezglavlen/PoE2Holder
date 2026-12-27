@@ -7,6 +7,8 @@ pub mod models;
 pub mod panel;
 pub mod platform;
 
+use std::collections::HashMap;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
@@ -42,7 +44,7 @@ pub struct Backend {
     pub data: Arc<DataStore>,
     pub secrets: Arc<dyn SecretStore>,
     pub panels: Mutex<PanelState>,
-    pub hotkeys: Mutex<Vec<(Shortcut, HotkeyAction)>>,
+    pub hotkeys: Mutex<Hotkeys>,
 }
 
 impl Backend {
@@ -84,16 +86,15 @@ pub fn emit_live_snapshot(app: &AppHandle) {
 /// Pushes `live_search:snapshot` whenever the entries/statuses/results change.
 fn spawn_live_search_poller(app: AppHandle) {
     std::thread::spawn(move || {
-        let mut last: Option<String> = None;
+        let mut last = None;
         loop {
             if let Some(backend) = app.try_state::<Backend>() {
                 let snapshot = backend.live_snapshot();
-                let serialized = serde_json::to_string(&snapshot).unwrap_or_default();
-                if last.as_deref() != Some(serialized.as_str()) {
+                if last.as_ref() != Some(&snapshot) {
                     if last.is_some() || !snapshot.is_empty() {
                         let _ = app.emit("live_search:snapshot", &snapshot);
                     }
-                    last = Some(serialized);
+                    last = Some(snapshot);
                 }
             }
             std::thread::sleep(Duration::from_millis(300));
@@ -104,7 +105,11 @@ fn spawn_live_search_poller(app: AppHandle) {
 // MARK: - Global hotkeys
 
 fn key_to_code(key: &str) -> Option<Code> {
-    let ch = key.trim().chars().next()?.to_ascii_lowercase();
+    let mut chars = key.trim().chars();
+    let ch = chars.next()?.to_ascii_lowercase();
+    if chars.next().is_some() {
+        return None;
+    }
     let name = match ch {
         'a'..='z' => format!("Key{}", ch.to_ascii_uppercase()),
         '0'..='9' => format!("Digit{ch}"),
@@ -125,7 +130,7 @@ fn key_to_code(key: &str) -> Option<Code> {
 
 /// Swift `NSEvent.ModifierFlags` bitmask -> `global-hotkey` modifiers.
 fn shortcut_from_settings(settings: &HotkeySettings) -> Option<Shortcut> {
-    if settings.modifiers == 0 {
+    if settings.modifiers == 0 || settings.modifiers & !0x1e0000 != 0 {
         return None;
     }
     let mut modifiers = Modifiers::empty();
@@ -144,9 +149,101 @@ fn shortcut_from_settings(settings: &HotkeySettings) -> Option<Shortcut> {
     Some(Shortcut::new(Some(modifiers), key_to_code(&settings.key)?))
 }
 
-/// Re-registers all four global hotkeys from persisted settings.
+struct Binding {
+    shortcut: Shortcut,
+    enabled: Arc<AtomicBool>,
+}
+
+#[derive(Default)]
+pub struct Hotkeys {
+    active: HashMap<HotkeyAction, Binding>,
+    errors: HashMap<String, String>,
+}
+
+fn hotkey_label(action: HotkeyAction) -> &'static str {
+    match action {
+        HotkeyAction::PriceCheck => "Price Check",
+        HotkeyAction::QuickTrade => "Quick Trade Search",
+        HotkeyAction::ItemCheck => "Item Check",
+        HotkeyAction::WaystoneCheck => "Waystone Check",
+    }
+}
+
+impl Hotkeys {
+    fn candidate(
+        &self,
+        action: HotkeyAction,
+        settings: &HotkeySettings,
+    ) -> Result<Shortcut, String> {
+        let shortcut = shortcut_from_settings(settings)
+            .ok_or_else(|| "Choose a supported key and at least one modifier.".to_owned())?;
+        for (&other, binding) in &self.active {
+            if other != action && binding.shortcut == shortcut {
+                return Err(format!(
+                    "This shortcut is already assigned to {}.",
+                    hotkey_label(other)
+                ));
+            }
+        }
+        Ok(shortcut)
+    }
+
+    fn register(
+        &mut self,
+        app: &AppHandle,
+        action: HotkeyAction,
+        settings: &HotkeySettings,
+        save: impl FnOnce() -> Result<(), String>,
+    ) -> Result<(), String> {
+        let shortcut = self.candidate(action, settings)?;
+        if self
+            .active
+            .get(&action)
+            .is_some_and(|binding| binding.shortcut == shortcut)
+        {
+            return Ok(());
+        }
+
+        // The shortcut callback captures the action directly, so it never waits on
+        // the settings lock while Tauri registers the shortcut on the main thread.
+        let manager = app.global_shortcut();
+        let enabled = Arc::new(AtomicBool::new(false));
+        let handler_enabled = Arc::clone(&enabled);
+        manager
+            .on_shortcut(shortcut, move |app, _, event| {
+                if event.state == ShortcutState::Pressed && handler_enabled.load(Ordering::Relaxed)
+                {
+                    panel::handle_hotkey(app, action);
+                }
+            })
+            .map_err(|error| {
+                format!(
+                    "Could not register {}. Choose another shortcut. ({error})",
+                    hotkey_label(action)
+                )
+            })?;
+
+        if let Err(error) = save() {
+            if let Err(cleanup) = manager.unregister(shortcut) {
+                log(&format!("Could not release unsaved shortcut: {cleanup}"));
+            }
+            return Err(error);
+        }
+        // Disable obsolete callbacks even if the OS fails to release a registration.
+        enabled.store(true, Ordering::Relaxed);
+        if let Some(previous) = self.active.insert(action, Binding { shortcut, enabled }) {
+            previous.enabled.store(false, Ordering::Relaxed);
+            if let Err(error) = manager.unregister(previous.shortcut) {
+                log(&format!("Could not release previous shortcut: {error}"));
+            }
+        }
+        self.errors.remove(hotkey_label(action));
+        Ok(())
+    }
+}
+
+/// Register each persisted shortcut independently so a conflict only affects that action.
 pub fn register_hotkeys(app: &AppHandle, backend: &Backend) {
-    let _ = app.global_shortcut().unregister_all();
     let entries = [
         (HotkeyAction::PriceCheck, backend.data.hotkey()),
         (HotkeyAction::QuickTrade, backend.data.quick_trade_hotkey()),
@@ -156,24 +253,14 @@ pub fn register_hotkeys(app: &AppHandle, backend: &Backend) {
             backend.data.waystone_check_hotkey(),
         ),
     ];
-    let mut registered = Vec::new();
+    let mut hotkeys = backend.hotkeys.lock().unwrap_or_else(|e| e.into_inner());
     for (action, settings) in entries {
-        let Some(shortcut) = shortcut_from_settings(&settings) else {
-            log(&format!(
-                "Hotkey registration skipped for {action:?}: unsupported key or no modifiers"
-            ));
-            continue;
-        };
-        match app.global_shortcut().register(shortcut) {
-            Ok(()) => registered.push((shortcut, action)),
-            Err(error) => log(&format!("Hotkey registration failed for {action:?}: {error}")),
+        if let Err(error) = hotkeys.register(app, action, &settings, || Ok(())) {
+            let label = hotkey_label(action);
+            log(&format!("Hotkey registration failed for {label}: {error}"));
+            hotkeys.errors.insert(label.to_owned(), error);
         }
     }
-    log(&format!(
-        "Hotkeys registered: {}",
-        if registered.is_empty() { "failed" } else { "ok" }
-    ));
-    *backend.hotkeys.lock().unwrap_or_else(|e| e.into_inner()) = registered;
 }
 
 // MARK: - Windows, tray
@@ -218,7 +305,8 @@ fn position_panels(app: &tauri::App) {
     let y = logical_y + (logical_h - panel_h) / 2.0;
     for label in [panel::PRICE_PANEL, panel::CHECK_PANEL] {
         if let Some(window) = app.get_webview_window(label) {
-            let _ = window.set_position(tauri::Position::Logical(tauri::LogicalPosition::new(x, y)));
+            let _ =
+                window.set_position(tauri::Position::Logical(tauri::LogicalPosition::new(x, y)));
         }
     }
 }
@@ -268,9 +356,7 @@ fn setup_tray(app: &tauri::App) -> tauri::Result<()> {
 mod macos_panels {
     use poe2holder_app::logger::log;
     use tauri::Manager;
-    use tauri_nspanel::{
-        tauri_panel, CollectionBehavior, PanelLevel, StyleMask, WebviewWindowExt,
-    };
+    use tauri_nspanel::{tauri_panel, CollectionBehavior, PanelLevel, StyleMask, WebviewWindowExt};
 
     tauri_panel! {
         panel!(FloatingPanel {
@@ -321,30 +407,10 @@ mod macos_panels {
 // MARK: - Entry point
 
 pub fn run() {
-    let global_shortcut_plugin = tauri_plugin_global_shortcut::Builder::new()
-        .with_handler(|app, shortcut, event| {
-            if !matches!(event.state, ShortcutState::Pressed) {
-                return;
-            }
-            let action = app.try_state::<Backend>().and_then(|backend| {
-                backend
-                    .hotkeys
-                    .lock()
-                    .unwrap_or_else(|e| e.into_inner())
-                    .iter()
-                    .find(|(registered, _)| registered == shortcut)
-                    .map(|(_, action)| *action)
-            });
-            if let Some(action) = action {
-                panel::handle_hotkey(app, action);
-            }
-        })
-        .build();
-
     #[cfg_attr(not(target_os = "macos"), allow(unused_mut))]
     let mut builder = tauri::Builder::default()
         .plugin(tauri_plugin_clipboard_manager::init())
-        .plugin(global_shortcut_plugin)
+        .plugin(tauri_plugin_global_shortcut::Builder::new().build())
         .setup(|app| {
             log("App started");
 
@@ -367,10 +433,13 @@ pub fn run() {
                 let data = Arc::clone(&data);
                 Arc::new(move || {
                     let result = read_session();
-                    match &result {
-                        Ok(Some(value)) if !value.is_empty() => data.set_has_poesessid(true),
-                        Ok(_) => data.set_has_poesessid(false),
-                        Err(_) => {}
+                    if let Ok(session) = &result {
+                        let present = session.as_ref().is_some_and(|value| !value.is_empty());
+                        if data.has_poesessid() != present {
+                            if let Err(error) = data.set_has_poesessid(present) {
+                                log(&error);
+                            }
+                        }
                     }
                     result
                 })
@@ -391,7 +460,7 @@ pub fn run() {
                 data,
                 secrets,
                 panels: Mutex::new(PanelState::default()),
-                hotkeys: Mutex::new(Vec::new()),
+                hotkeys: Mutex::new(Hotkeys::default()),
             });
 
             // Warm `trade:leagues` once at launch so the league pickers see real leagues.
@@ -511,6 +580,36 @@ mod tests {
         assert!(shortcut.mods.contains(Modifiers::CONTROL));
         assert!(shortcut_from_settings(&HotkeySettings::new("d", 0)).is_none());
         assert!(shortcut_from_settings(&HotkeySettings::new("?", 524_288)).is_none());
+        assert!(shortcut_from_settings(&HotkeySettings::new("dd", 524_288)).is_none());
+        assert!(shortcut_from_settings(&HotkeySettings::new("d", 1)).is_none());
+    }
+
+    #[test]
+    fn hotkey_conflicts_compare_normalized_shortcuts() {
+        let mut hotkeys = Hotkeys::default();
+        let settings = HotkeySettings::default();
+        let shortcut = shortcut_from_settings(&settings).unwrap();
+        hotkeys.active.insert(
+            HotkeyAction::PriceCheck,
+            Binding {
+                shortcut,
+                enabled: Arc::new(AtomicBool::new(true)),
+            },
+        );
+        let uppercase = HotkeySettings::new("D", settings.modifiers);
+        assert!(hotkeys
+            .candidate(HotkeyAction::QuickTrade, &uppercase)
+            .unwrap_err()
+            .contains("Price Check"));
+        assert_eq!(
+            hotkeys
+                .candidate(HotkeyAction::PriceCheck, &uppercase)
+                .unwrap(),
+            shortcut
+        );
+        assert!(hotkeys
+            .candidate(HotkeyAction::QuickTrade, &HotkeySettings::quick_trade())
+            .is_ok());
     }
 
     #[test]
@@ -539,11 +638,8 @@ mod tests {
         assert_eq!(discovery.game_path, "/games/PoE2");
         assert!(discovery.prefix_path.is_none());
 
-        let item = poe2holder_core::ParsedItem::new(
-            poe2holder_core::Rarity::Rare,
-            "Ring",
-            "Gold Ring",
-        );
+        let item =
+            poe2holder_core::ParsedItem::new(poe2holder_core::Rarity::Rare, "Ring", "Gold Ring");
         let item_json = serde_json::to_string(&item).unwrap();
         let payload_json = format!(
             r#"{{"item":{item_json},"selectedModIndices":[1,2],"baseStats":{{"dps":{{"min":10.0}}}},"league":"Standard"}}"#
@@ -569,15 +665,37 @@ mod tests {
             value["query"]["stats"][0]["filters"][0]["value"]["min"],
             10.0
         );
-        assert!(
-            value["query"]["stats"][0]["filters"][0]["value"]
-                .get("max")
-                .is_none()
-        );
+        assert!(value["query"]["stats"][0]["filters"][0]["value"]
+            .get("max")
+            .is_none());
         assert_eq!(
             value["query"]["filters"]["type_filters"]["filters"]["rarity"]["option"],
             "rare"
         );
         assert_eq!(value["sort"]["price"], "asc");
+    }
+
+    #[test]
+    fn app_stat_sort_converts_to_single_key_wire_sort() {
+        let query = poe2holder_app::trade_tab_query::TradeTabQuery {
+            query: poe2holder_app::trade_tab_query::QueryBody {
+                status: poe2holder_app::trade_query::StatusFilter {
+                    option: "online".into(),
+                },
+                name: None,
+                r#type: None,
+                stats: None,
+                filters: None,
+            },
+            sort: poe2holder_app::trade_query::SortCriteria::field(
+                "stat.explicit.stat_3299347043",
+                "desc",
+            ),
+        };
+        let converted = convert::trade_tab_query_from_app(&query).unwrap();
+        let value = serde_json::to_value(&converted).unwrap();
+        assert_eq!(value["sort"]["stat.explicit.stat_3299347043"], "desc");
+        assert!(value["sort"].get("price").is_none());
+        assert_eq!(value["sort"].as_object().unwrap().len(), 1);
     }
 }

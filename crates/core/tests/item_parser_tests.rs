@@ -272,6 +272,19 @@ Item Level: 78"#;
 fn test_parse_empty_text() {
     assert!(ItemParser::parse("").is_none());
     assert!(ItemParser::parse("not an item").is_none());
+    assert!(ItemParser::parse("Meeting notes\nCall the team").is_none());
+    assert!(ItemParser::parse("Waystone strategy\nBuy more maps").is_none());
+}
+
+#[test]
+fn test_parse_class_without_rarity() {
+    let item = ItemParser::parse("Item Class: Rings\nDream Fragments\nSapphire Ring").unwrap();
+    assert_eq!(item.rarity, Rarity::Unique);
+    assert_eq!(item.base_type, "Sapphire Ring");
+
+    let item = ItemParser::parse("Dream Fragments\nSapphire Ring\n--------\nItem Level: 80").unwrap();
+    assert_eq!(item.rarity, Rarity::Unique);
+    assert_eq!(item.item_level, Some(80));
 }
 
 #[test]

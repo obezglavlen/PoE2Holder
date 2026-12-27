@@ -9,9 +9,9 @@ use poe2holder_core::craft::matching_recipes;
 use poe2holder_core::{CraftPlan, CraftRecipe, CraftStep, ItemParser, ParsedItem};
 
 use crate::backend::BackendHandle;
-use crate::controls::{ButtonKind, PoButton, PoTextEditor};
+use crate::controls::{ButtonKind, PoButton};
 use crate::icons::{Icon, Icons};
-use crate::item_kit::{format_price, rarity_color, PoEmptyState};
+use crate::item_kit::{format_price, rarity_color, PoEmptyState, PoErrorBanner};
 use crate::primitives::SectionRule;
 use crate::screens::SETTINGS_LEAGUE;
 
@@ -42,10 +42,29 @@ fn cost_still_valid(
         && selected.map(|recipe| recipe.id.as_str()) == Some(recipe_id)
 }
 
+const CLIPBOARD_EMPTY: &str = "Clipboard is empty. Copy an item in-game first.";
+const CLIPBOARD_INVALID: &str = "Clipboard does not contain a valid PoE2 item.";
+
+/// Parse clipboard text. `Err(Some(message))` when the failure should be shown to the user,
+/// `Err(None)` when it is a silent auto-paste on mount.
+fn clipboard_outcome(
+    text: Option<String>,
+    show_errors: bool,
+) -> Result<ParsedItem, Option<String>> {
+    let text = text.unwrap_or_default();
+    if text.trim().is_empty() {
+        return Err(show_errors.then(|| CLIPBOARD_EMPTY.to_string()));
+    }
+    match ItemParser::parse(&text) {
+        Some(item) => Ok(item),
+        None => Err(show_errors.then(|| CLIPBOARD_INVALID.to_string())),
+    }
+}
+
 #[derive(Clone, Copy)]
 struct CraftState {
-    paste_content: Signal<String>,
     parsed_item: Signal<Option<ParsedItem>>,
+    error_message: Signal<Option<String>>,
     all_recipes: Signal<Vec<CraftRecipe>>,
     selected_recipe: Signal<Option<CraftRecipe>>,
     craft_plan: Signal<Option<CraftPlan>>,
@@ -63,7 +82,7 @@ impl CraftState {
         let mut total_cost = self.total_cost;
         let mut unpriced_actions = self.unpriced_actions;
         let mut cost_generation = self.cost_generation;
-        let generation = cost_generation() + 1;
+        let generation = *cost_generation.peek() + 1;
         cost_generation.set(generation);
         selected_recipe.set(None);
         craft_plan.set(None);
@@ -71,58 +90,60 @@ impl CraftState {
         unpriced_actions.set(Vec::new());
     }
 
-    fn apply_text(self, value: String) {
-        let mut paste_content = self.paste_content;
-        let mut parsed_item = self.parsed_item;
-        paste_content.set(value.clone());
-        parsed_item.set(ItemParser::parse(&value));
-        self.reset_selection();
-    }
-
     fn clear(self) {
-        let mut paste_content = self.paste_content;
         let mut parsed_item = self.parsed_item;
-        paste_content.set(String::new());
+        let mut error_message = self.error_message;
         parsed_item.set(None);
+        error_message.set(None);
         self.reset_selection();
     }
 
-    fn paste(self, backend: &BackendHandle) {
+    fn paste(self, backend: &BackendHandle, show_errors: bool) {
         let backend = backend.clone();
         spawn(async move {
-            match backend.0.read_clipboard_text().await {
-                Some(text) if !text.is_empty() => self.apply_text(text),
-                _ => {
+            let text = backend.0.read_clipboard_text().await;
+            match clipboard_outcome(text, show_errors) {
+                Ok(item) => {
                     let mut parsed_item = self.parsed_item;
-                    parsed_item.set(None);
+                    let mut error_message = self.error_message;
+                    parsed_item.set(Some(item));
+                    error_message.set(None);
                     self.reset_selection();
                 }
+                Err(Some(message)) => {
+                    let mut error_message = self.error_message;
+                    error_message.set(Some(message));
+                }
+                Err(None) => {}
             }
         });
     }
 
     fn select_recipe(self, recipe: CraftRecipe, backend: &BackendHandle) {
-        let backend = backend.clone();
-        let mut selected_recipe = self.selected_recipe;
-        let mut craft_plan = self.craft_plan;
-        let mut total_cost = self.total_cost;
-        let mut unpriced_actions = self.unpriced_actions;
-        let mut cost_generation = self.cost_generation;
-        let league_signal = self.league;
-
-        let recipe_id = recipe.id.clone();
-        let generation = cost_generation() + 1;
-        cost_generation.set(generation);
-        selected_recipe.set(Some(recipe.clone()));
-        craft_plan.set(Some(CraftPlan {
-            recipe,
+        let mut selected = self.selected_recipe;
+        selected.set(Some(recipe.clone()));
+        let mut plan = self.craft_plan;
+        plan.set(Some(CraftPlan {
+            recipe: recipe.clone(),
             progress: HashSet::new(),
             total_chaos_cost: None,
             note: None,
         }));
+        self.refresh_cost(backend, recipe.id);
+    }
+
+    fn refresh_cost(self, backend: &BackendHandle, recipe_id: String) {
+        let backend = backend.clone();
+        let selected_recipe = self.selected_recipe;
+        let mut total_cost = self.total_cost;
+        let mut unpriced_actions = self.unpriced_actions;
+        let mut cost_generation = self.cost_generation;
+        let league_signal = self.league;
+        let generation = *cost_generation.peek() + 1;
+        cost_generation.set(generation);
         total_cost.set(None);
         unpriced_actions.set(Vec::new());
-        let league = league_signal();
+        let league = league_signal.peek().clone();
 
         spawn(async move {
             let estimate = backend.0.craft_cost(recipe_id.clone(), league).await;
@@ -338,23 +359,23 @@ fn RecipeDetailView(
     }
 }
 
-/// Craft tab: fixed input strip above the scroll. Loads recipes once, filters live and prices
+/// Craft tab: fixed action header above the scroll. Loads recipes once, filters live and prices
 /// the selected recipe asynchronously.
 #[component]
 pub fn CraftTab(#[props(default)] backend: BackendHandle) -> Element {
-    let paste_content = use_signal(String::new);
     let parsed_item = use_signal(|| None::<ParsedItem>);
+    let error_message = use_signal(|| None::<String>);
     let all_recipes = use_signal(Vec::<CraftRecipe>::new);
     let selected_recipe = use_signal(|| None::<CraftRecipe>);
     let craft_plan = use_signal(|| None::<CraftPlan>);
     let total_cost = use_signal(|| None::<f64>);
     let unpriced_actions = use_signal(Vec::<String>::new);
     let cost_generation = use_signal(|| 0u64);
-    let league = use_signal(|| "Standard".to_string());
+    let league = use_signal(|| SETTINGS_LEAGUE().unwrap_or_else(|| "Standard".to_string()));
 
     let state = CraftState {
-        paste_content,
         parsed_item,
+        error_message,
         all_recipes,
         selected_recipe,
         craft_plan,
@@ -374,40 +395,35 @@ pub fn CraftTab(#[props(default)] backend: BackendHandle) -> Element {
             let backend = backend.clone();
             spawn(async move {
                 let recipes = backend.0.craft_recipes().await;
-                let app_state = backend.0.app_state().await;
-                let mut league = state.league;
                 let mut all_recipes = state.all_recipes;
-                if !app_state.league.is_empty() {
-                    league.set(app_state.league);
-                }
                 all_recipes.set(recipes);
-                if let Some(text) = backend.0.read_clipboard_text().await {
-                    if !text.is_empty() {
-                        state.apply_text(text);
-                    }
-                }
+                state.paste(&backend, false);
             });
         });
     }
 
+    let cost_backend = backend.clone();
     use_effect(move || {
         if let Some(next) = SETTINGS_LEAGUE() {
             if next != *state.league.peek() {
                 let mut league_signal = state.league;
                 league_signal.set(next);
+                if let Some(recipe) = state.selected_recipe.peek().as_ref() {
+                    state.refresh_cost(&cost_backend, recipe.id.clone());
+                }
             }
         }
     });
 
     let item = parsed_item();
+    let error = error_message();
     let recipes = craft_recipes_for(&all_recipes(), item.as_ref());
     let plan = craft_plan();
     let selected = selected_recipe();
 
-    let on_input = move |value: String| state.apply_text(value);
     let on_clear = move |_| state.clear();
     let backend_paste = backend.clone();
-    let on_paste = move |_| state.paste(&backend_paste);
+    let on_paste = move |_| state.paste(&backend_paste, true);
     let on_back = move |_| state.reset_selection();
     let on_toggle_step = move |order: i32| state.toggle_step(order);
 
@@ -461,31 +477,25 @@ pub fn CraftTab(#[props(default)] backend: BackendHandle) -> Element {
 
     rsx! {
         div { class: "craft",
-            div { class: "craft__input",
-                div { class: "craft__actions",
-                    PoButton {
-                        kind: ButtonKind::Quiet,
-                        compact: true,
-                        onclick: on_clear,
-                        "Clear"
-                    }
-                    PoButton {
-                        kind: ButtonKind::Secondary,
-                        onclick: on_paste,
-                        Icon { name: Icons::DocOnClipboard, size: 13 }
-                        "Paste"
-                    }
+            div { class: "craft__header",
+                PoButton {
+                    kind: ButtonKind::Quiet,
+                    compact: true,
+                    onclick: on_clear,
+                    "Clear"
                 }
-                PoTextEditor {
-                    value: "{paste_content()}",
-                    placeholder: "Paste item text…".to_string(),
-                    min_height: 60.0,
-                    aria_label: "Craft item text".to_string(),
-                    oninput: on_input,
+                PoButton {
+                    kind: ButtonKind::Secondary,
+                    onclick: on_paste,
+                    Icon { name: Icons::DocOnClipboard, size: 13 }
+                    "Paste"
                 }
             }
             div { class: "craft__scroll",
                 div { class: "craft__content",
+                    if let Some(message) = error {
+                        PoErrorBanner { message }
+                    }
                     {header}
                     {content}
                 }
@@ -517,7 +527,7 @@ mod tests {
         // Default recipes match by rarity; a rare base stays eligible for the rare recipes.
         let rare_ring = ParsedItem::new(Rarity::Rare, "Doom Loop", "Gold Ring");
         let matched = craft_recipes_for(&recipes, Some(&rare_ring));
-        assert_eq!(matched.len(), 5);
+        assert_eq!(matched.len(), 4);
         assert!(matched.iter().all(|recipe| recipe.target_rarity.as_deref() == Some("rare")));
         assert!(matched.iter().any(|recipe| recipe.id == "reroll_rare"));
 
@@ -579,5 +589,27 @@ mod tests {
         assert!(!cost_still_valid(1, 2, selected, "reroll_rare"));
         assert!(!cost_still_valid(2, 2, selected, "corrupt_item"));
         assert!(!cost_still_valid(2, 2, None, "reroll_rare"));
+    }
+
+    #[test]
+    fn clipboard_errors_match_exact_strings() {
+        assert_eq!(
+            clipboard_outcome(None, true).unwrap_err(),
+            Some("Clipboard is empty. Copy an item in-game first.".to_string())
+        );
+        assert_eq!(
+            clipboard_outcome(Some("   ".to_string()), true).unwrap_err(),
+            Some("Clipboard is empty. Copy an item in-game first.".to_string())
+        );
+        assert_eq!(
+            clipboard_outcome(Some("not an item".to_string()), true).unwrap_err(),
+            Some("Clipboard does not contain a valid PoE2 item.".to_string())
+        );
+        // Silent mount paste never shows errors.
+        assert_eq!(clipboard_outcome(None, false).unwrap_err(), None);
+        assert_eq!(
+            clipboard_outcome(Some("not an item".to_string()), false).unwrap_err(),
+            None
+        );
     }
 }

@@ -6,13 +6,13 @@ use std::collections::HashSet;
 use std::rc::Rc;
 
 use dioxus::prelude::*;
-use poe2holder_core::{ParsedItem, Rarity, WaystoneAnalyzer};
+use poe2holder_core::{ParsedItem, WaystoneAnalyzer};
 
 use crate::backend::{
-    BackendHandle, BaseStatFilters, PanelCheckShowPayload, PanelShowPayload, Poe2ScoutPricePoint,
-    PriceCheckPayload, PriceSummary,
+    BackendHandle, BaseStatFilters, PanelCheckShowPayload, PanelShowPayload, PriceCheckPayload,
+    PriceSummary,
 };
-use crate::commerce::PriceSummaryView;
+use crate::commerce::{load_price_history, PriceHistory, PriceSummaryView};
 use crate::controls::{ButtonKind, PoButton};
 use crate::icons::{Icon, Icons};
 use crate::item_card::{
@@ -55,8 +55,7 @@ struct PricePanelState {
     base_stats: Signal<Vec<BaseStatFilter>>,
     needs_accessibility: Signal<bool>,
     league: Signal<String>,
-    history: Signal<Vec<Poe2ScoutPricePoint>>,
-    history_currency: Signal<String>,
+    history: Signal<PriceHistory>,
     generation: Signal<u64>,
 }
 
@@ -69,7 +68,7 @@ impl PricePanelState {
         self.loading.set(false);
         self.summary.set(None);
         self.error.set(None);
-        self.history.set(Vec::new());
+        self.history.set(PriceHistory::Hidden);
     }
 
     fn reset(mut self) {
@@ -127,8 +126,7 @@ impl PricePanelState {
         let mut summary = self.summary;
         summary.set(None);
         let mut history = self.history;
-        history.set(Vec::new());
-        let mut history_currency = self.history_currency;
+        history.set(PriceHistory::Hidden);
         let mut indices: Vec<usize> = (self.enabled_mods)().into_iter().collect();
         indices.sort_unstable();
         let payload = PriceCheckPayload {
@@ -146,27 +144,10 @@ impl PricePanelState {
             }
             match result {
                 Ok(value) => {
-                    let history_item = value.source_item.clone().unwrap_or(item);
-                    let want_history =
-                        matches!(history_item.rarity, Rarity::Unique | Rarity::Currency);
-                    let points = if want_history {
-                        backend
-                            .0
-                            .scout_price_history(&history_item, &value.league, "divine")
-                            .await
-                            .unwrap_or_default()
-                    } else {
-                        Vec::new()
-                    };
-                    if next != generation() {
-                        return;
-                    }
-                    if want_history {
-                        history_currency.set("Divine Orb".to_string());
-                    }
-                    history.set(points);
+                    let league = value.league.clone();
                     summary.set(Some(value));
                     loading.set(false);
+                    load_price_history(backend, item, league, history, generation, next).await;
                 }
                 Err(message) => {
                     error.set(Some(message));
@@ -234,8 +215,7 @@ pub fn PriceCheckPanel(#[props(default)] backend: BackendHandle) -> Element {
         base_stats: use_signal(|| BaseStatFilter::hydrated(None)),
         needs_accessibility: use_signal(|| false),
         league: use_signal(|| "Standard".to_string()),
-        history: use_signal(Vec::<Poe2ScoutPricePoint>::new),
-        history_currency: use_signal(String::new),
+        history: use_signal(PriceHistory::default),
         generation: use_signal(|| 0u64),
     };
 
@@ -253,6 +233,7 @@ pub fn PriceCheckPanel(#[props(default)] backend: BackendHandle) -> Element {
                     state.apply_payload(callback_backend.clone(), payload);
                 });
             });
+            let initial_generation = *state.generation.peek();
             backend.0.subscribe_panel_show(callback);
             let backend_current = backend.clone();
             spawn(async move {
@@ -261,6 +242,9 @@ pub fn PriceCheckPanel(#[props(default)] backend: BackendHandle) -> Element {
                     .panel_current("panel-price".to_string())
                     .await
                 {
+                    if *state.generation.peek() != initial_generation {
+                        return;
+                    }
                     if let Ok(payload) = serde_json::from_value::<PanelShowPayload>(value) {
                         state.apply_payload(backend_current.clone(), payload);
                     }
@@ -390,7 +374,6 @@ pub fn PriceCheckPanel(#[props(default)] backend: BackendHandle) -> Element {
                 summary,
                 compact: true,
                 history: (state.history)(),
-                history_currency: (state.history_currency)(),
                 on_open_trade: move |(target_league, search_id): (String, Option<String>)| {
                     let backend = backend_trade.clone();
                     spawn(async move {

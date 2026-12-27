@@ -38,6 +38,13 @@ pub fn app_state(backend: State<'_, Backend>) -> AppState {
         league: data.league(),
         leagues: backend.leagues(),
         auto_copy_enabled: data.auto_copy_enabled(),
+        auto_copy_supported: !cfg!(target_os = "windows"),
+        hotkey_errors: backend
+            .hotkeys
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .errors
+            .clone(),
         accessibility_trusted: platform::is_accessibility_trusted(),
         hotkey: data.hotkey(),
         quick_trade_hotkey: data.quick_trade_hotkey(),
@@ -45,17 +52,21 @@ pub fn app_state(backend: State<'_, Backend>) -> AppState {
         waystone_check_hotkey: data.waystone_check_hotkey(),
         has_poesessid: data.has_poesessid(),
         price_history_currency: data.price_history_currency(),
+        settings_warning: data.warning(),
     }
 }
 
 #[tauri::command(async)]
-pub fn set_league(league: String, backend: State<'_, Backend>) {
-    backend.data.set_league(&league);
+pub fn set_league(league: String, backend: State<'_, Backend>) -> Result<(), String> {
+    backend.data.set_league(&league)
 }
 
 #[tauri::command(async)]
-pub fn set_auto_copy(enabled: bool, backend: State<'_, Backend>) {
-    backend.data.set_auto_copy_enabled(enabled);
+pub fn set_auto_copy(enabled: bool, backend: State<'_, Backend>) -> Result<(), String> {
+    if enabled && cfg!(target_os = "windows") {
+        return Err("Copy the item in-game before pressing a hotkey.".to_owned());
+    }
+    backend.data.set_auto_copy_enabled(enabled)
 }
 
 #[tauri::command(async)]
@@ -105,12 +116,12 @@ pub fn validate_game_path(path: String) -> Option<DiscoveryResult> {
     platform::validate_game_path(&path)
 }
 
-fn persist_discovery(backend: &Backend, discovery: DiscoveryResult) {
+fn persist_discovery(backend: &Backend, discovery: DiscoveryResult) -> Result<(), String> {
     backend.data.save_game_discovery(
         &discovery.game_path,
         discovery.log_path.as_deref(),
         discovery.prefix_path.as_deref(),
-    );
+    )
 }
 
 #[tauri::command(async)]
@@ -118,9 +129,10 @@ pub fn save_game_discovery(
     discovery: DiscoveryResult,
     app: AppHandle,
     backend: State<'_, Backend>,
-) {
-    persist_discovery(&backend, discovery);
+) -> Result<(), String> {
+    persist_discovery(&backend, discovery)?;
     crate::apply_main_window_size(&app, true);
+    Ok(())
 }
 
 #[tauri::command(async)]
@@ -128,15 +140,17 @@ pub fn complete_onboarding(
     discovery: DiscoveryResult,
     app: AppHandle,
     backend: State<'_, Backend>,
-) {
-    persist_discovery(&backend, discovery);
+) -> Result<(), String> {
+    persist_discovery(&backend, discovery)?;
     crate::apply_main_window_size(&app, true);
+    Ok(())
 }
 
 #[tauri::command(async)]
-pub fn clear_game_path(app: AppHandle, backend: State<'_, Backend>) {
-    backend.data.clear_game_path();
+pub fn clear_game_path(app: AppHandle, backend: State<'_, Backend>) -> Result<(), String> {
+    backend.data.clear_game_path()?;
     crate::apply_main_window_size(&app, false);
+    Ok(())
 }
 
 #[tauri::command(async)]
@@ -150,9 +164,11 @@ pub fn save_poesessid(value: String, backend: State<'_, Backend>) -> Result<(), 
     let cleared = value.trim().is_empty();
     match backend.secrets.set(POESESSID_ACCOUNT, &value) {
         Ok(()) => {
-            backend.data.set_has_poesessid(!cleared);
             // Invalidate cached sessions in running live searches (no stale cookie reused).
             backend.live_searches.stop_all();
+            backend.data.set_has_poesessid(!cleared).map_err(|error| {
+                format!("Account updated, but the saved status could not be updated. {error}")
+            })?;
             log(if cleared {
                 "POESESSID cleared"
             } else {
@@ -172,9 +188,11 @@ pub fn save_poesessid(value: String, backend: State<'_, Backend>) -> Result<(), 
 pub fn clear_poesessid(backend: State<'_, Backend>) -> Result<(), String> {
     match backend.secrets.delete(POESESSID_ACCOUNT) {
         Ok(()) => {
-            backend.data.set_has_poesessid(false);
             // Invalidate cached sessions in running live searches (no stale cookie reused).
             backend.live_searches.stop_all();
+            backend.data.set_has_poesessid(false).map_err(|error| {
+                format!("Account updated, but the saved status could not be updated. {error}")
+            })?;
             log("POESESSID cleared");
             Ok(())
         }
@@ -192,33 +210,23 @@ pub fn set_hotkey(
     modifiers: i64,
     app: AppHandle,
     backend: State<'_, Backend>,
-) {
-    let settings = HotkeySettings { key, modifiers };
-    let applied = match which.as_str() {
-        "priceCheck" => {
-            backend.data.set_hotkey(&settings);
-            true
-        }
-        "quickTrade" => {
-            backend.data.set_quick_trade_hotkey(&settings);
-            true
-        }
-        "itemCheck" => {
-            backend.data.set_item_check_hotkey(&settings);
-            true
-        }
-        "waystoneCheck" => {
-            backend.data.set_waystone_check_hotkey(&settings);
-            true
-        }
-        other => {
-            log(&format!("set_hotkey: unknown hotkey {other:?}"));
-            false
-        }
+) -> Result<(), String> {
+    use poe2holder_core::HotkeyAction;
+    let action = match which.as_str() {
+        "priceCheck" => HotkeyAction::PriceCheck,
+        "quickTrade" => HotkeyAction::QuickTrade,
+        "itemCheck" => HotkeyAction::ItemCheck,
+        "waystoneCheck" => HotkeyAction::WaystoneCheck,
+        _ => return Err("Unknown hotkey action.".to_owned()),
     };
-    if applied {
-        crate::register_hotkeys(&app, &backend);
-    }
+    let settings = HotkeySettings { key, modifiers };
+    let mut hotkeys = backend.hotkeys.lock().unwrap_or_else(|e| e.into_inner());
+    hotkeys.register(&app, action, &settings, || match action {
+        HotkeyAction::PriceCheck => backend.data.set_hotkey(&settings),
+        HotkeyAction::QuickTrade => backend.data.set_quick_trade_hotkey(&settings),
+        HotkeyAction::ItemCheck => backend.data.set_item_check_hotkey(&settings),
+        HotkeyAction::WaystoneCheck => backend.data.set_waystone_check_hotkey(&settings),
+    })
 }
 
 #[tauri::command(async)]
@@ -261,7 +269,12 @@ pub fn price_check(
     let base_stats = convert::base_stat_filters(payload.base_stats);
     let summary = backend
         .estimator
-        .estimate_with_mods(&payload.item, &payload.league, selected.as_ref(), &base_stats)
+        .estimate_with_mods(
+            &payload.item,
+            &payload.league,
+            selected.as_ref(),
+            &base_stats,
+        )
         .map_err(|error| {
             log(&format!("Search failed: {error}"));
             error.to_string()
@@ -323,8 +336,8 @@ pub fn scout_price_history(
 }
 
 #[tauri::command(async)]
-pub fn set_history_currency(currency: String, backend: State<'_, Backend>) {
-    backend.data.set_price_history_currency(&currency);
+pub fn set_history_currency(currency: String, backend: State<'_, Backend>) -> Result<(), String> {
+    backend.data.set_price_history_currency(&currency)
 }
 
 #[tauri::command(async)]
@@ -373,7 +386,11 @@ pub fn trade_fetch(
             .trade
             .fetch(batch, &search_id, None)
             .map_err(|error| error.to_string())?;
-        listings.extend(fetched.iter().map(|listing| convert::fetched_listing(listing)));
+        listings.extend(
+            fetched
+                .iter()
+                .map(|listing| convert::fetched_listing(listing)),
+        );
     }
     Ok(listings)
 }

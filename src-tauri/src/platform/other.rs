@@ -11,7 +11,10 @@ pub fn request_accessibility() {}
 pub fn open_accessibility_settings() {}
 
 pub fn send_advanced_copy() -> Result<(), String> {
-    Err("Auto-copy is not supported on this platform. Copy the item in-game, then press Paste.".to_string())
+    Err(
+        "Auto-copy is not supported on this platform. Copy the item in-game, then press Paste."
+            .to_string(),
+    )
 }
 
 /// Auto-copy is unsupported here; no pasteboard change counter.

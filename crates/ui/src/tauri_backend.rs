@@ -54,10 +54,8 @@ impl Backend for TauriBackend {
         Box::pin(async move { invoke("price_check", json!({ "payload": payload })).await })
     }
 
-    fn set_league(&self, league: String) -> BackendFuture<()> {
-        Box::pin(async move {
-            let _ = invoke::<()>("set_league", json!({ "league": league })).await;
-        })
+    fn set_league(&self, league: String) -> BackendFuture<Result<(), String>> {
+        Box::pin(async move { invoke("set_league", json!({ "league": league })).await })
     }
 
     fn open_trade_url(&self, league: String, search_id: Option<String>) -> BackendFuture<()> {
@@ -124,10 +122,8 @@ impl Backend for TauriBackend {
         })
     }
 
-    fn set_auto_copy(&self, enabled: bool) -> BackendFuture<()> {
-        Box::pin(async move {
-            let _ = invoke::<()>("set_auto_copy", json!({ "enabled": enabled })).await;
-        })
+    fn set_auto_copy(&self, enabled: bool) -> BackendFuture<Result<(), String>> {
+        Box::pin(async move { invoke("set_auto_copy", json!({ "enabled": enabled })).await })
     }
 
     fn check_accessibility(&self) -> BackendFuture<bool> {
@@ -162,22 +158,20 @@ impl Backend for TauriBackend {
         })
     }
 
-    fn save_game_discovery(&self, discovery: DiscoveryResult) -> BackendFuture<()> {
-        Box::pin(async move {
-            let _ = invoke::<()>("save_game_discovery", json!({ "discovery": discovery })).await;
-        })
+    fn save_game_discovery(&self, discovery: DiscoveryResult) -> BackendFuture<Result<(), String>> {
+        Box::pin(
+            async move { invoke("save_game_discovery", json!({ "discovery": discovery })).await },
+        )
     }
 
-    fn complete_onboarding(&self, discovery: DiscoveryResult) -> BackendFuture<()> {
-        Box::pin(async move {
-            let _ = invoke::<()>("complete_onboarding", json!({ "discovery": discovery })).await;
-        })
+    fn complete_onboarding(&self, discovery: DiscoveryResult) -> BackendFuture<Result<(), String>> {
+        Box::pin(
+            async move { invoke("complete_onboarding", json!({ "discovery": discovery })).await },
+        )
     }
 
-    fn clear_game_path(&self) -> BackendFuture<()> {
-        Box::pin(async {
-            let _ = invoke::<()>("clear_game_path", json!({})).await;
-        })
+    fn clear_game_path(&self) -> BackendFuture<Result<(), String>> {
+        Box::pin(async { invoke("clear_game_path", json!({})).await })
     }
 
     fn has_poesessid(&self) -> BackendFuture<bool> {
@@ -193,13 +187,18 @@ impl Backend for TauriBackend {
         Box::pin(async move { invoke("clear_poesessid", json!({})).await })
     }
 
-    fn set_hotkey(&self, which: String, key: String, modifiers: i64) -> BackendFuture<()> {
+    fn set_hotkey(
+        &self,
+        which: String,
+        key: String,
+        modifiers: i64,
+    ) -> BackendFuture<Result<(), String>> {
         Box::pin(async move {
-            let _ = invoke::<()>(
+            invoke(
                 "set_hotkey",
                 json!({ "which": which, "key": key, "modifiers": modifiers }),
             )
-            .await;
+            .await
         })
     }
 

@@ -17,12 +17,13 @@ use poe2holder_app::scout::{
 };
 use poe2holder_app::trade::{
     FetchedItem as AppFetchedItem, FetchedListing as AppFetchedListing,
-    ItemProperty as AppItemProperty, ItemSocket as AppItemSocket, ItemTypeEntry as AppItemTypeEntry,
-    ItemTypeGroup as AppItemTypeGroup, ListingAccount as AppListingAccount,
-    ListingInfo as AppListingInfo, ListingPrice as AppListingPrice,
-    TradeFilterDef as AppTradeFilterDef, TradeFilterGroupDef as AppTradeFilterGroupDef,
-    TradeFilterInputDef as AppTradeFilterInputDef, TradeFilterOption as AppTradeFilterOption,
-    TradeFilterOptionDef as AppTradeFilterOptionDef, TradeSearchResult as AppTradeSearchResult,
+    ItemProperty as AppItemProperty, ItemSocket as AppItemSocket,
+    ItemTypeEntry as AppItemTypeEntry, ItemTypeGroup as AppItemTypeGroup,
+    ListingAccount as AppListingAccount, ListingInfo as AppListingInfo,
+    ListingPrice as AppListingPrice, TradeFilterDef as AppTradeFilterDef,
+    TradeFilterGroupDef as AppTradeFilterGroupDef, TradeFilterInputDef as AppTradeFilterInputDef,
+    TradeFilterOption as AppTradeFilterOption, TradeFilterOptionDef as AppTradeFilterOptionDef,
+    TradeSearchResult as AppTradeSearchResult,
 };
 use poe2holder_app::trade_query::RangeFilter as AppRangeFilter;
 use poe2holder_app::trade_tab_query::{
@@ -130,6 +131,7 @@ pub fn price_summary(summary: &AppPriceSummary) -> api::PriceSummary {
         unmatched: summary.unmatched.clone(),
         listings: summary.listings.iter().map(fetched_listing).collect(),
         is_cached: summary.is_cached,
+        failed_fetch_batches: summary.failed_fetch_batches,
     }
 }
 
@@ -210,6 +212,7 @@ pub fn fetched_item(item: &AppFetchedItem) -> api::FetchedItem {
         desecrated_mods: item.desecrated_mods.clone(),
         mutated_mods: item.mutated_mods.clone(),
         mod_tiers: item.mod_tiers.clone(),
+        mod_hashes: item.mod_hashes.clone(),
         sockets: item
             .sockets
             .as_ref()
@@ -244,6 +247,7 @@ pub fn app_fetched_item(item: api::FetchedItem) -> AppFetchedItem {
         desecrated_mods: item.desecrated_mods,
         mutated_mods: item.mutated_mods,
         mod_tiers: item.mod_tiers,
+        mod_hashes: item.mod_hashes,
         sockets: item
             .sockets
             .map(|sockets| sockets.into_iter().map(app_item_socket).collect()),
@@ -480,7 +484,11 @@ pub fn app_trade_search_config(config: api::TradeSearchConfig) -> AppTradeSearch
             .into_iter()
             .map(|(key, state)| (key, app_trade_filter_input_state(state)))
             .collect(),
-        stat_rows: config.stat_rows.into_iter().map(app_trade_stat_row).collect(),
+        stat_rows: config
+            .stat_rows
+            .into_iter()
+            .map(app_trade_stat_row)
+            .collect(),
         stat_mode: config.stat_mode,
         stat_count_min: config.stat_count_min,
         rarity: config.rarity,

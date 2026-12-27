@@ -376,6 +376,16 @@ impl ItemParser {
             parse_section(&mut item, section);
         }
 
+        // A bare name and base type need a game property to distinguish them
+        // from two unrelated lines of clipboard text.
+        if item.rarity == Rarity::Unique
+            && item.item_class.is_none()
+            && !header[0].starts_with("Rarity:")
+            && item.item_level.is_none()
+        {
+            return None;
+        }
+
         if item.rarity == Rarity::Waystone && item.waystone_tier.is_none() {
             item.waystone_tier = first_int(&item.name, r"\(Tier:?\s*(\d+)\)")
                 .or_else(|| first_int(&item.base_type, r"\(Tier:?\s*(\d+)\)"));
@@ -483,7 +493,10 @@ fn parse_item_class(lines: &[String]) -> Option<(Rarity, String, String, usize)>
         Some(r) => r,
         None => {
             // Direct item line: "Waystone (Tier 1)"
-            if first.starts_with("Waystone") || item_class == "Waystones" {
+            if item_class == "Waystones"
+                || (first.starts_with("Waystone ")
+                    && first_int(first, r"\(Tier:?\s*(\d+)\)").is_some())
+            {
                 return Some((Rarity::Waystone, first.clone(), first.clone(), index + 1));
             }
             if item_class.contains("Gem") {

@@ -24,6 +24,8 @@ pub struct AppState {
     pub league: String,
     pub leagues: Vec<String>,
     pub auto_copy_enabled: bool,
+    pub auto_copy_supported: bool,
+    pub hotkey_errors: HashMap<String, String>,
     pub accessibility_trusted: bool,
     pub hotkey: HotkeySettings,
     pub quick_trade_hotkey: HotkeySettings,
@@ -31,6 +33,8 @@ pub struct AppState {
     pub waystone_check_hotkey: HotkeySettings,
     pub has_poesessid: bool,
     pub price_history_currency: String,
+    #[serde(default)]
+    pub settings_warning: Option<String>,
 }
 
 impl Default for AppState {
@@ -42,7 +46,9 @@ impl Default for AppState {
             prefix_path: None,
             league: "Standard".to_string(),
             leagues: vec!["Standard".to_string(), "Hardcore".to_string()],
-            auto_copy_enabled: true,
+            auto_copy_enabled: !cfg!(target_os = "windows"),
+            auto_copy_supported: !cfg!(target_os = "windows"),
+            hotkey_errors: HashMap::new(),
             accessibility_trusted: false,
             hotkey: HotkeySettings::default(),
             quick_trade_hotkey: HotkeySettings::quick_trade(),
@@ -50,6 +56,7 @@ impl Default for AppState {
             waystone_check_hotkey: HotkeySettings::waystone_check(),
             has_poesessid: false,
             price_history_currency: "divine".to_string(),
+            settings_warning: None,
         }
     }
 }
@@ -183,6 +190,7 @@ pub struct PriceSummary {
     pub unmatched: Vec<Mod>,
     pub listings: Vec<FetchedListing>,
     pub is_cached: bool,
+    pub failed_fetch_batches: usize,
 }
 
 // MARK: - Fetched listings
@@ -219,6 +227,9 @@ pub struct FetchedItem {
     /// Tier numbers per API mod key, aligned with the mod lists above.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub mod_tiers: Option<BTreeMap<String, Vec<Option<i32>>>>,
+    /// Trade sort hashes (`stat.<domain>.<id>`) per API mod key, aligned with the mod lists above.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub mod_hashes: Option<BTreeMap<String, Vec<Option<String>>>>,
     pub sockets: Option<Vec<ItemSocket>>,
     pub stack_size: Option<i64>,
     pub max_stack_size: Option<i64>,
@@ -426,9 +437,60 @@ pub struct TradeFilterValue {
     pub input: Option<String>,
 }
 
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct SortCriteria {
-    pub price: String,
+    pub key: String,
+    pub direction: String,
+}
+
+impl SortCriteria {
+    pub fn price(dir: &str) -> Self {
+        Self::field("price", dir)
+    }
+
+    pub fn field(key: &str, dir: &str) -> Self {
+        Self {
+            key: key.to_string(),
+            direction: dir.to_string(),
+        }
+    }
+}
+
+impl Serialize for SortCriteria {
+    fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        use serde::ser::SerializeMap;
+        let mut map = serializer.serialize_map(Some(1))?;
+        map.serialize_entry(&self.key, &self.direction)?;
+        map.end()
+    }
+}
+
+impl<'de> Deserialize<'de> for SortCriteria {
+    fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        struct SortVisitor;
+        impl<'de> serde::de::Visitor<'de> for SortVisitor {
+            type Value = SortCriteria;
+
+            fn expecting(&self, f: &mut std::fmt::Formatter) -> std::fmt::Result {
+                f.write_str("a single-entry object { key: direction }")
+            }
+
+            fn visit_map<A: serde::de::MapAccess<'de>>(
+                self,
+                mut map: A,
+            ) -> Result<Self::Value, A::Error> {
+                let (key, direction) = map
+                    .next_entry::<String, String>()?
+                    .ok_or_else(|| serde::de::Error::custom("sort must have one entry"))?;
+                while map
+                    .next_entry::<serde::de::IgnoredAny, serde::de::IgnoredAny>()?
+                    .is_some()
+                {}
+                Ok(SortCriteria { key, direction })
+            }
+        }
+        deserializer.deserialize_map(SortVisitor)
+    }
 }
 
 // MARK: - Live search
@@ -602,6 +664,8 @@ mod tests {
             "isSetupComplete",
             "gamePath",
             "autoCopyEnabled",
+            "autoCopySupported",
+            "hotkeyErrors",
             "accessibilityTrusted",
             "hotkey",
             "quickTradeHotkey",
@@ -706,5 +770,21 @@ mod tests {
         assert!(value["query"]["stats"][0]["filters"][0]["value"].get("max").is_none());
         assert!(value["query"].get("name").is_none());
         assert_eq!(value["query"]["filters"]["type_filters"]["filters"]["rarity"]["option"], "rare");
+    }
+
+    #[test]
+    fn sort_criteria_round_trips_single_key_maps() {
+        let stat: SortCriteria =
+            serde_json::from_str(r#"{"stat.explicit.stat_3299347043":"desc"}"#).unwrap();
+        assert_eq!(stat.key, "stat.explicit.stat_3299347043");
+        assert_eq!(stat.direction, "desc");
+        assert_eq!(
+            serde_json::to_string(&stat).unwrap(),
+            r#"{"stat.explicit.stat_3299347043":"desc"}"#
+        );
+
+        let price: SortCriteria = serde_json::from_str(r#"{"price":"asc"}"#).unwrap();
+        assert_eq!(price, SortCriteria::price("asc"));
+        assert!(serde_json::from_str::<SortCriteria>("{}").is_err());
     }
 }

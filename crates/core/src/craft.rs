@@ -107,27 +107,20 @@ pub fn default_recipes() -> Vec<CraftRecipe> {
             steps: vec![
                 CraftStep {
                     order: 1,
-                    action: "Orb of Transmutation".to_string(),
-                    target: None,
-                    quantity: 1,
-                    note: Some("Make the item magic".to_string()),
-                },
-                CraftStep {
-                    order: 2,
                     action: "Orb of Augmentation".to_string(),
                     target: None,
                     quantity: 1,
-                    note: Some("Add a second mod if needed".to_string()),
+                    note: Some("Add a second mod to the one-mod magic item".to_string()),
                 },
                 CraftStep {
-                    order: 3,
+                    order: 2,
                     action: "Regal Orb".to_string(),
                     target: None,
                     quantity: 1,
                     note: Some("Upgrade to rare, adding one mod".to_string()),
                 },
                 CraftStep {
-                    order: 4,
+                    order: 3,
                     action: "Exalted Orb".to_string(),
                     target: None,
                     quantity: 3,
@@ -135,13 +128,14 @@ pub fn default_recipes() -> Vec<CraftRecipe> {
                 },
             ],
             notes: Some(
-                "Use when you have a magic item with a good mod you want to build on.".to_string(),
+                "Start with exactly one explicit modifier. If the item already has two, skip Augmentation and subtract its cost."
+                    .to_string(),
             ),
         },
         CraftRecipe {
             id: "reroll_rare".to_string(),
-            name: "Reroll Rare Mods".to_string(),
-            description: "Reroll the explicit mods on a rare item".to_string(),
+            name: "Replace a Rare Modifier".to_string(),
+            description: "Replace one random modifier on a rare item".to_string(),
             target_item_types: vec![],
             target_rarity: Some("rare".to_string()),
             steps: vec![CraftStep {
@@ -149,38 +143,9 @@ pub fn default_recipes() -> Vec<CraftRecipe> {
                 action: "Chaos Orb".to_string(),
                 target: None,
                 quantity: 1,
-                note: Some("Rerolls all explicit modifiers".to_string()),
+                note: Some("Removes one random modifier and adds a new random modifier".to_string()),
             }],
-            notes: Some(
-                "Repeat until you hit desirable mods. Use sparingly — chaos can be better spent on trade."
-                    .to_string(),
-            ),
-        },
-        CraftRecipe {
-            id: "craft_suffix_prefix".to_string(),
-            name: "Add Crafted Mod".to_string(),
-            description: "Add or replace a crafted (bench) modifier".to_string(),
-            target_item_types: vec![],
-            target_rarity: Some("rare".to_string()),
-            steps: vec![
-                CraftStep {
-                    order: 1,
-                    action: "Orb of Annulment".to_string(),
-                    target: None,
-                    quantity: 1,
-                    note: Some(
-                        "Remove a crafted mod first if one exists — not always needed".to_string(),
-                    ),
-                },
-                CraftStep {
-                    order: 2,
-                    action: "Exalted Orb".to_string(),
-                    target: None,
-                    quantity: 1,
-                    note: Some("Add from crafting bench".to_string()),
-                },
-            ],
-            notes: Some("You can replace the bench mod at any time with a different one.".to_string()),
+            notes: Some("Each use can remove a modifier you want to keep.".to_string()),
         },
         CraftRecipe {
             id: "upgrade_normal_to_rare".to_string(),
@@ -278,7 +243,7 @@ pub fn default_recipes() -> Vec<CraftRecipe> {
                 note: Some("Corrupts the item — irreversible".to_string()),
             }],
             notes: Some(
-                "Possible outcomes: nothing, add corrupted implicit, reroll to rare with corrupted mods, destroy. Cannot modify after."
+                "Corruption can change modifiers or sockets, or leave the item otherwise unchanged."
                     .to_string(),
             ),
         },

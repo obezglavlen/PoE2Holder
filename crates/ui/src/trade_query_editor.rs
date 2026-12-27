@@ -164,6 +164,46 @@ pub fn stat_filter_group(
     })
 }
 
+/// Sort direction for Trade tab result cards (`asc` / `desc` on the wire).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum SortDirection {
+    Asc,
+    Desc,
+}
+
+impl SortDirection {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Asc => "asc",
+            Self::Desc => "desc",
+        }
+    }
+}
+
+/// Active Trade tab result sort. `None` is the default normal request (price asc).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct TradeSort {
+    pub key: String,
+    pub direction: SortDirection,
+}
+
+/// Click cycle: same column Desc -> Asc -> cancel (None); any other column -> Desc.
+pub fn next_sort(current: Option<&TradeSort>, key: &str) -> Option<TradeSort> {
+    match current {
+        Some(current) if current.key == key => match current.direction {
+            SortDirection::Desc => Some(TradeSort {
+                key: key.to_string(),
+                direction: SortDirection::Asc,
+            }),
+            SortDirection::Asc => None,
+        },
+        _ => Some(TradeSort {
+            key: key.to_string(),
+            direction: SortDirection::Desc,
+        }),
+    }
+}
+
 /// Assemble a query from raw UI input, dropping empty values and rows without a stat.
 pub fn build_trade_tab_query(
     status: &str,
@@ -173,6 +213,7 @@ pub fn build_trade_tab_query(
     stat_mode: &str,
     stat_count_min: &str,
     filters: &BTreeMap<String, BTreeMap<String, TradeFilterValue>>,
+    sort: Option<&TradeSort>,
 ) -> TradeTabQuery {
     let kept: BTreeMap<String, FilterGroup> = filters
         .iter()
@@ -203,8 +244,9 @@ pub fn build_trade_tab_query(
             stats: group.map(|group| vec![group]),
             filters: if kept.is_empty() { None } else { Some(kept) },
         },
-        sort: SortCriteria {
-            price: "asc".to_string(),
+        sort: match sort {
+            Some(sort) => SortCriteria::field(&sort.key, sort.direction.as_str()),
+            None => SortCriteria::price("asc"),
         },
     }
 }
@@ -287,6 +329,7 @@ pub trait TradeSearchConfigExt {
         filter_groups: &[TradeFilterGroupDef],
         seller_account: Option<&str>,
         status_override: Option<&str>,
+        sort: Option<&TradeSort>,
     ) -> TradeTabQuery;
 }
 
@@ -364,6 +407,7 @@ impl TradeSearchConfigExt for TradeSearchConfig {
         filter_groups: &[TradeFilterGroupDef],
         seller_account: Option<&str>,
         status_override: Option<&str>,
+        sort: Option<&TradeSort>,
     ) -> TradeTabQuery {
         let mut filters: BTreeMap<String, BTreeMap<String, TradeFilterValue>> = BTreeMap::new();
         for group in filter_groups.iter().filter(|group| group.id != "status_filters") {
@@ -403,6 +447,7 @@ impl TradeSearchConfigExt for TradeSearchConfig {
             &self.stat_mode,
             &self.stat_count_min,
             &filters,
+            sort,
         )
     }
 }
@@ -691,6 +736,8 @@ pub struct TradeModGroup {
     pub mods: Vec<String>,
     /// Tier per mod, aligned with `mods` (`None` when the listing carries no tier).
     pub tiers: Vec<Option<i32>>,
+    /// Trade sort hash per mod, aligned with `mods` (`None` when the listing carries no hash).
+    pub hashes: Vec<Option<String>>,
 }
 
 /// Item name, falling back to type line then base type when the name is empty.
@@ -727,8 +774,10 @@ pub fn trade_mod_groups(item: &FetchedItem) -> Vec<TradeModGroup> {
         .into_iter()
         .filter_map(|(label, key, raw_mods)| {
             let tiers = item.mod_tiers.as_ref().and_then(|map| map.get(key));
+            let hashes = item.mod_hashes.as_ref().and_then(|map| map.get(key));
             let mut mods = Vec::new();
             let mut aligned_tiers = Vec::new();
+            let mut aligned_hashes = Vec::new();
             for (index, line) in raw_mods.iter().flatten().enumerate() {
                 let line = strip_poe_trade_markup(line);
                 if line.is_empty() {
@@ -736,11 +785,18 @@ pub fn trade_mod_groups(item: &FetchedItem) -> Vec<TradeModGroup> {
                 }
                 mods.push(line);
                 aligned_tiers.push(tiers.and_then(|tiers| tiers.get(index).copied().flatten()));
+                aligned_hashes.push(
+                    hashes
+                        .and_then(|hashes| hashes.get(index))
+                        .cloned()
+                        .flatten(),
+                );
             }
             (!mods.is_empty()).then_some(TradeModGroup {
                 label,
                 mods,
                 tiers: aligned_tiers,
+                hashes: aligned_hashes,
             })
         })
         .collect()
@@ -1715,6 +1771,19 @@ mod tests {
             item_level: Some(80),
             implicit_mods: Some(vec!["[Cold|Cold] Damage".to_string()]),
             explicit_mods: Some(vec!["+10 to maximum Life".to_string(), "".to_string()]),
+            mod_hashes: Some(std::collections::BTreeMap::from([
+                (
+                    "implicitMods".to_string(),
+                    vec![Some("stat.implicit.stat_1".to_string())],
+                ),
+                (
+                    "explicitMods".to_string(),
+                    vec![
+                        Some("stat.explicit.stat_2".to_string()),
+                        Some("stat.explicit.stat_skipped".to_string()),
+                    ],
+                ),
+            ])),
             ..Default::default()
         };
         assert_eq!(trade_display_name(&item), "Doom Fang");
@@ -1722,8 +1791,10 @@ mod tests {
         assert_eq!(mod_groups.len(), 2);
         assert_eq!(mod_groups[0].label, Some("Implicit"));
         assert_eq!(mod_groups[0].mods, vec!["Cold Damage".to_string()]);
+        assert_eq!(mod_groups[0].hashes, vec![Some("stat.implicit.stat_1".to_string())]);
         assert_eq!(mod_groups[1].label, None);
         assert_eq!(mod_groups[1].mods, vec!["+10 to maximum Life".to_string()]);
+        assert_eq!(mod_groups[1].hashes, vec![Some("stat.explicit.stat_2".to_string())]);
 
         let empty = FetchedItem::default();
         assert_eq!(trade_display_name(&empty), "Unknown");
@@ -1745,6 +1816,54 @@ mod tests {
         assert_eq!(range_summary(" 5 ", ""), "min 5");
         assert_eq!(range_summary("", " 80 "), "max 80");
         assert_eq!(range_summary("50", "80"), "50–80");
+    }
+
+    #[test]
+    fn next_sort_cycles_and_switches_columns() {
+        assert_eq!(next_sort(None, "price"), Some(TradeSort { key: "price".into(), direction: SortDirection::Desc }));
+        let desc = TradeSort { key: "stat.explicit.stat_1".into(), direction: SortDirection::Desc };
+        assert_eq!(
+            next_sort(Some(&desc), "stat.explicit.stat_1"),
+            Some(TradeSort { key: "stat.explicit.stat_1".into(), direction: SortDirection::Asc })
+        );
+        assert_eq!(next_sort(Some(&desc), "dps"), Some(TradeSort { key: "dps".into(), direction: SortDirection::Desc }));
+        let asc = TradeSort { key: "stat.explicit.stat_1".into(), direction: SortDirection::Asc };
+        assert_eq!(next_sort(Some(&asc), "stat.explicit.stat_1"), None);
+        assert_eq!(next_sort(None, "stat.explicit.stat_1"), Some(desc));
+    }
+
+    #[test]
+    fn build_trade_tab_query_uses_trade_sort_key() {
+        let sort = TradeSort {
+            key: "stat.explicit.stat_1".to_string(),
+            direction: SortDirection::Desc,
+        };
+        let query = build_trade_tab_query(
+            "online",
+            None,
+            None,
+            &[],
+            "and",
+            "",
+            &Default::default(),
+            Some(&sort),
+        );
+        let value = serde_json::to_value(&query).unwrap();
+        assert_eq!(value["sort"], serde_json::json!({"stat.explicit.stat_1": "desc"}));
+        assert!(value["sort"].get("price").is_none());
+
+        let default = build_trade_tab_query(
+            "online",
+            None,
+            None,
+            &[],
+            "and",
+            "",
+            &Default::default(),
+            None,
+        );
+        let value = serde_json::to_value(&default).unwrap();
+        assert_eq!(value["sort"], serde_json::json!({"price": "asc"}));
     }
 
     #[test]
@@ -1782,11 +1901,12 @@ mod tests {
             "count",
             "3",
             &filters,
+            None,
         );
         assert_eq!(query.query.status.option, "online");
         assert_eq!(query.query.name, None);
         assert_eq!(query.query.r#type.as_deref(), Some("Gold Ring"));
-        assert_eq!(query.sort.price, "asc");
+        assert_eq!(query.sort, SortCriteria::price("asc"));
         let stats = query.query.stats.as_ref().expect("stat group");
         assert_eq!(stats.len(), 1);
         assert_eq!(stats[0].r#type, "count");
@@ -1902,7 +2022,7 @@ mod tests {
             stat_count_min: String::new(),
             rarity: Rarity::Unique,
         };
-        let query = config.build_query(&groups, Some(" Seller#1234 "), Some("any"));
+        let query = config.build_query(&groups, Some(" Seller#1234 "), Some("any"), None);
         assert_eq!(query.query.status.option, "any");
         assert_eq!(query.query.name.as_deref(), Some("Astramentis"));
         assert_eq!(query.query.r#type.as_deref(), Some("Stellar Amulet"));
@@ -1919,7 +2039,7 @@ mod tests {
             Some("Seller#1234")
         );
         // No seller override keeps the trade filter map without an account entry.
-        let plain = config.build_query(&groups, None, None);
+        let plain = config.build_query(&groups, None, None, None);
         assert!(!plain.query.filters.unwrap()["trade_filters"]
             .filters
             .contains_key("account"));
@@ -1990,9 +2110,7 @@ mod tests {
                     },
                 )])),
             },
-            sort: SortCriteria {
-                price: "asc".to_string(),
-            },
+            sort: SortCriteria::price("asc"),
         };
         let stats = vec![stat(
             "explicit.stat_1",

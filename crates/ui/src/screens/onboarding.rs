@@ -356,8 +356,10 @@ pub fn OnboardingView(
                 validation_error.set(Some(INVALID_SELECTION.to_string()));
                 return;
             };
-            backend.0.complete_onboarding(discovery).await;
-            on_complete.call(());
+            match backend.0.complete_onboarding(discovery).await {
+                Ok(()) => on_complete.call(()),
+                Err(error) => validation_error.set(Some(error)),
+            }
         });
     };
 

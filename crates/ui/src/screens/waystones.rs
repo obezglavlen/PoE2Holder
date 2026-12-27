@@ -7,9 +7,9 @@ use dioxus::prelude::*;
 use poe2holder_core::{ItemParser, ParsedItem, Severity, WaystoneAnalysis, WaystoneAnalyzer};
 
 use crate::backend::BackendHandle;
-use crate::controls::{sleep_ms, ButtonKind, PoButton, PoTextEditor};
+use crate::controls::{sleep_ms, ButtonKind, PoButton};
 use crate::icons::{Icon, Icons};
-use crate::item_kit::PoEmptyState;
+use crate::item_kit::{PoEmptyState, PoErrorBanner};
 use crate::primitives::SectionRule;
 use crate::theme::THEME;
 
@@ -26,34 +26,49 @@ pub(crate) fn parse_waystone(text: &str) -> (Option<ParsedItem>, Option<Waystone
     (Some(item), Some(analysis))
 }
 
-fn apply_clipboard_waystone(
+const CLIPBOARD_EMPTY: &str = "Clipboard is empty. Copy a Waystone in-game first.";
+const CLIPBOARD_INVALID: &str = "Clipboard does not contain a valid PoE2 item.";
+
+/// Parse clipboard text. `Err(Some(message))` when the failure should be shown to the user,
+/// `Err(None)` when it is a silent auto-paste on mount.
+fn clipboard_outcome(
     text: Option<String>,
-    mut paste_content: Signal<String>,
+    show_errors: bool,
+) -> Result<(Option<ParsedItem>, Option<WaystoneAnalysis>), Option<String>> {
+    let text = text.unwrap_or_default();
+    if text.trim().is_empty() {
+        return Err(show_errors.then(|| CLIPBOARD_EMPTY.to_string()));
+    }
+    let (item, analysis) = parse_waystone(&text);
+    if item.is_none() {
+        return Err(show_errors.then(|| CLIPBOARD_INVALID.to_string()));
+    }
+    Ok((item, analysis))
+}
+
+fn apply_clipboard(
+    text: Option<String>,
+    show_errors: bool,
     mut parsed_item: Signal<Option<ParsedItem>>,
     mut analysis: Signal<Option<WaystoneAnalysis>>,
+    mut error_message: Signal<Option<String>>,
 ) {
-    match text {
-        // Non-text clipboard: drop the previous item instead of showing stale results.
-        None => {
-            paste_content.set(String::new());
-            parsed_item.set(None);
-            analysis.set(None);
-        }
-        Some(text) => {
-            paste_content.set(text.clone());
-            let (item, ws) = parse_waystone(&text);
+    match clipboard_outcome(text, show_errors) {
+        Ok((item, ws)) => {
             parsed_item.set(item);
             analysis.set(ws);
+            error_message.set(None);
         }
+        Err(message) => error_message.set(message),
     }
 }
 
-/// Waystones tab: fixed input strip above the results scroll. Auto-pastes quietly on mount.
+/// Waystones tab: fixed action header above the results scroll. Auto-pastes quietly on mount.
 #[component]
 pub fn WaystonesTab(#[props(default)] backend: BackendHandle) -> Element {
-    let mut paste_content = use_signal(String::new);
     let parsed_item = use_signal(|| None::<ParsedItem>);
     let analysis = use_signal(|| None::<WaystoneAnalysis>);
+    let error_message = use_signal(|| None::<String>);
 
     {
         let initialized = use_hook(|| Rc::new(Cell::new(false)));
@@ -65,36 +80,29 @@ pub fn WaystonesTab(#[props(default)] backend: BackendHandle) -> Element {
             let backend = backend.clone();
             spawn(async move {
                 let text = backend.0.read_clipboard_text().await;
-                apply_clipboard_waystone(text, paste_content, parsed_item, analysis);
+                apply_clipboard(text, false, parsed_item, analysis, error_message);
             });
         });
     }
 
-    let on_input = move |value: String| {
-        paste_content.set(value.clone());
-        let (item, ws) = parse_waystone(&value);
-        let mut parsed_item = parsed_item;
-        let mut analysis = analysis;
-        parsed_item.set(item);
-        analysis.set(ws);
-    };
     let backend_paste = backend.clone();
     let on_paste = move |_| {
         let backend = backend_paste.clone();
         spawn(async move {
             let text = backend.0.read_clipboard_text().await;
-            apply_clipboard_waystone(text, paste_content, parsed_item, analysis);
+            apply_clipboard(text, true, parsed_item, analysis, error_message);
         });
     };
     let on_clear = move |_| {
-        let mut paste_content = paste_content;
         let mut parsed_item = parsed_item;
         let mut analysis = analysis;
-        paste_content.set(String::new());
+        let mut error_message = error_message;
         parsed_item.set(None);
         analysis.set(None);
+        error_message.set(None);
     };
 
+    let error = error_message();
     let content: Element = if let Some(ws) = analysis() {
         rsx! { WaystoneDetailView { ws, backend: backend.clone() } }
     } else if parsed_item().is_some() {
@@ -107,8 +115,8 @@ pub fn WaystonesTab(#[props(default)] backend: BackendHandle) -> Element {
     } else {
         rsx! {
             PoEmptyState {
-                message: "Paste a Waystone from Path of Exile 2".to_string(),
-                hint: "Hover over a Waystone in game, press Ctrl+C, then paste here".to_string(),
+                message: "Copy a Waystone in Path of Exile 2, then press Paste".to_string(),
+                hint: "Hover over a Waystone in game and press Ctrl+C".to_string(),
                 class: "waystones__empty".to_string(),
             }
         }
@@ -116,30 +124,26 @@ pub fn WaystonesTab(#[props(default)] backend: BackendHandle) -> Element {
 
     rsx! {
         div { class: "waystones",
-            div { class: "waystones__input",
-                div { class: "waystones__actions",
-                    PoButton {
-                        kind: ButtonKind::Quiet,
-                        compact: true,
-                        onclick: on_clear,
-                        "Clear"
-                    }
-                    PoButton {
-                        kind: ButtonKind::Secondary,
-                        onclick: on_paste,
-                        Icon { name: Icons::DocOnClipboard, size: 13 }
-                        "Paste"
-                    }
+            div { class: "waystones__header",
+                PoButton {
+                    kind: ButtonKind::Quiet,
+                    compact: true,
+                    onclick: on_clear,
+                    "Clear"
                 }
-                PoTextEditor {
-                    value: "{paste_content()}",
-                    placeholder: "Paste item text…".to_string(),
-                    min_height: 60.0,
-                    aria_label: "Waystone item text".to_string(),
-                    oninput: on_input,
+                PoButton {
+                    kind: ButtonKind::Secondary,
+                    onclick: on_paste,
+                    Icon { name: Icons::DocOnClipboard, size: 13 }
+                    "Paste"
                 }
             }
             div { class: "waystones__scroll",
+                if let Some(message) = error {
+                    div { class: "waystones__error",
+                        PoErrorBanner { message }
+                    }
+                }
                 {content}
             }
         }
@@ -421,5 +425,29 @@ Item Level: 80"#;
 
         assert!(parse_waystone("not an item at all").0.is_none());
         assert!(parse_waystone("not an item at all").1.is_none());
+    }
+
+    #[test]
+    fn clipboard_errors_match_exact_strings() {
+        assert_eq!(
+            clipboard_outcome(None, true).unwrap_err(),
+            Some("Clipboard is empty. Copy a Waystone in-game first.".to_string())
+        );
+        assert_eq!(
+            clipboard_outcome(Some("   ".to_string()), true).unwrap_err(),
+            Some("Clipboard is empty. Copy a Waystone in-game first.".to_string())
+        );
+        assert_eq!(
+            clipboard_outcome(Some("not an item".to_string()), true).unwrap_err(),
+            Some("Clipboard does not contain a valid PoE2 item.".to_string())
+        );
+        // Silent mount paste never shows errors.
+        assert_eq!(clipboard_outcome(None, false).unwrap_err(), None);
+        assert_eq!(
+            clipboard_outcome(Some("not an item".to_string()), false).unwrap_err(),
+            None
+        );
+        // Parsed non-waystone items are not clipboard errors.
+        assert!(clipboard_outcome(Some(RARE_RING_TEXT.to_string()), true).is_ok());
     }
 }

@@ -660,7 +660,8 @@ pub fn SettingsView(
 pub fn GameSettingsView(#[props(default)] backend: BackendHandle) -> Element {
     let mut game_path = use_signal(|| None::<String>);
     let mut log_path = use_signal(|| None::<String>);
-    let mut league = use_signal(|| "Standard".to_string());
+    let league = SETTINGS_LEAGUE().unwrap_or_else(|| "Standard".to_string());
+    let mut league_error = use_signal(|| None::<String>);
     let mut leagues = use_signal(|| vec!["Standard".to_string(), "Hardcore".to_string()]);
     let mut validation_message = use_signal(|| None::<String>);
     let mut discovered_results = use_signal(Vec::<DiscoveryResult>::new);
@@ -685,10 +686,6 @@ pub fn GameSettingsView(#[props(default)] backend: BackendHandle) -> Element {
                 }
                 game_path.set(state.game_path);
                 log_path.set(state.log_path);
-                if !state.league.is_empty() {
-                    league.set(state.league.clone());
-                    SETTINGS_LEAGUE.signal().set(Some(state.league));
-                }
                 if !state.leagues.is_empty() {
                     leagues.set(state.leagues);
                 }
@@ -729,10 +726,15 @@ pub fn GameSettingsView(#[props(default)] backend: BackendHandle) -> Element {
             }
             match validated {
                 Some(discovery) => {
-                    game_path.set(Some(discovery.game_path.clone()));
-                    log_path.set(discovery.log_path.clone());
-                    validation_message.set(None);
-                    backend.0.save_game_discovery(discovery).await;
+                    let result = backend.0.save_game_discovery(discovery.clone()).await;
+                    if expected != path_generation() {
+                        return;
+                    }
+                    if result.is_ok() {
+                        game_path.set(Some(discovery.game_path));
+                        log_path.set(discovery.log_path);
+                    }
+                    validation_message.set(result.err());
                 }
                 None => validation_message.set(Some(INVALID_FOLDER.to_string())),
             }
@@ -742,22 +744,26 @@ pub fn GameSettingsView(#[props(default)] backend: BackendHandle) -> Element {
     let backend_clear = backend.clone();
     let on_clear = move |_| {
         let backend = backend_clear.clone();
-        path_generation.set(path_generation() + 1);
-        game_path.set(None);
-        log_path.set(None);
-        validation_message.set(None);
+        let expected = path_generation() + 1;
+        path_generation.set(expected);
         spawn(async move {
-            backend.0.clear_game_path().await;
+            let result = backend.0.clear_game_path().await;
+            if expected != path_generation() {
+                return;
+            }
+            if result.is_ok() {
+                game_path.set(None);
+                log_path.set(None);
+            }
+            validation_message.set(result.err());
         });
     };
 
     let backend_league = backend.clone();
     let on_league_input = move |value: String| {
-        league.set(value.clone());
-        SETTINGS_LEAGUE.signal().set(Some(value.clone()));
         let backend = backend_league.clone();
         spawn(async move {
-            backend.0.set_league(value).await;
+            league_error.set(super::change_league(&backend, value).await.err());
         });
     };
 
@@ -816,12 +822,18 @@ pub fn GameSettingsView(#[props(default)] backend: BackendHandle) -> Element {
             let onclick = move |_| {
                 let backend = backend_select.clone();
                 let discovery = result.clone();
-                path_generation.set(path_generation() + 1);
-                game_path_sig.set(Some(discovery.game_path.clone()));
-                log_path_sig.set(discovery.log_path.clone());
-                validation_sig.set(None);
+                let expected = path_generation() + 1;
+                path_generation.set(expected);
                 spawn(async move {
-                    backend.0.save_game_discovery(discovery).await;
+                    let result = backend.0.save_game_discovery(discovery.clone()).await;
+                    if expected != path_generation() {
+                        return;
+                    }
+                    if result.is_ok() {
+                        game_path_sig.set(Some(discovery.game_path));
+                        log_path_sig.set(discovery.log_path);
+                    }
+                    validation_sig.set(result.err());
                 });
             };
             rsx! {
@@ -894,13 +906,16 @@ pub fn GameSettingsView(#[props(default)] backend: BackendHandle) -> Element {
             }
 
             SectionRule { title: "League" }
+            if let Some(message) = league_error() {
+                div { class: "settings__error", role: "alert", "{message}" }
+            }
 
             div { class: "po-panel settings__panel",
                 div { class: "settings__league-row",
                     span { class: "settings__league-label", "League:" }
                     div { class: "settings__league-field",
                         LeaguePicker {
-                            league: league(),
+                            league: league.clone(),
                             leagues: leagues(),
                             on_select: on_league_input,
                             show_label: false,
@@ -976,7 +991,7 @@ pub fn AccountSettingsView(#[props(default)] backend: BackendHandle) -> Element 
                 }
                 Err(status) => {
                     saved_signal.set(false);
-                    error_signal.set(Some(format!("Could not save to Keychain — {status}")));
+                    error_signal.set(Some(status));
                 }
             }
         });
@@ -1004,7 +1019,7 @@ pub fn AccountSettingsView(#[props(default)] backend: BackendHandle) -> Element 
                     error_signal.set(None);
                 }
                 Err(status) => {
-                    error_signal.set(Some(format!("Could not clear Keychain — {status}")));
+                    error_signal.set(Some(status));
                 }
             }
         });
@@ -1071,6 +1086,9 @@ pub fn HotkeySettingsView(#[props(default)] backend: BackendHandle) -> Element {
     let mut quick_trade_hotkey = use_signal(HotkeySettings::quick_trade);
     let mut item_check_hotkey = use_signal(HotkeySettings::item_check);
     let mut waystone_check_hotkey = use_signal(HotkeySettings::waystone_check);
+    let mut auto_copy_supported = use_signal(|| true);
+    let mut errors = use_signal(std::collections::HashMap::<String, String>::new);
+    let mut saving = use_signal(|| false);
     let mut auto_copy = use_signal(|| true);
     let mut accessibility_granted = use_signal(|| false);
     let mut accessibility_generation = use_signal(|| 0u64);
@@ -1090,6 +1108,8 @@ pub fn HotkeySettingsView(#[props(default)] backend: BackendHandle) -> Element {
                 quick_trade_hotkey.set(state.quick_trade_hotkey.clone());
                 item_check_hotkey.set(state.item_check_hotkey.clone());
                 waystone_check_hotkey.set(state.waystone_check_hotkey.clone());
+                errors.set(state.hotkey_errors);
+                auto_copy_supported.set(state.auto_copy_supported);
                 auto_copy.set(state.auto_copy_enabled);
                 accessibility_granted.set(state.accessibility_trusted);
                 loaded.set(true);
@@ -1097,58 +1117,56 @@ pub fn HotkeySettingsView(#[props(default)] backend: BackendHandle) -> Element {
         });
     }
 
-    let backend_price = backend.clone();
-    let on_price_save = move |settings: HotkeySettings| {
-        price_hotkey.set(settings.clone());
-        let backend = backend_price.clone();
-        spawn(async move {
-            backend
-                .0
-                .set_hotkey("priceCheck".to_string(), settings.key, settings.modifiers)
-                .await;
-        });
+    let save = |which: &'static str, title: &'static str, mut binding: Signal<HotkeySettings>| {
+        let backend = backend.clone();
+        move |settings: HotkeySettings| {
+            if saving() {
+                return;
+            }
+            saving.set(true);
+            let backend = backend.clone();
+            spawn(async move {
+                let result = backend
+                    .0
+                    .set_hotkey(which.to_owned(), settings.key.clone(), settings.modifiers)
+                    .await;
+                match result {
+                    Ok(()) => {
+                        binding.set(settings);
+                        errors.write().remove(title);
+                    }
+                    Err(error) => {
+                        errors.write().insert(title.to_owned(), error);
+                    }
+                }
+                saving.set(false);
+            });
+        }
     };
-    let backend_quick = backend.clone();
-    let on_quick_save = move |settings: HotkeySettings| {
-        quick_trade_hotkey.set(settings.clone());
-        let backend = backend_quick.clone();
-        spawn(async move {
-            backend
-                .0
-                .set_hotkey("quickTrade".to_string(), settings.key, settings.modifiers)
-                .await;
-        });
-    };
-    let backend_item = backend.clone();
-    let on_item_save = move |settings: HotkeySettings| {
-        item_check_hotkey.set(settings.clone());
-        let backend = backend_item.clone();
-        spawn(async move {
-            backend
-                .0
-                .set_hotkey("itemCheck".to_string(), settings.key, settings.modifiers)
-                .await;
-        });
-    };
-    let backend_waystone = backend.clone();
-    let on_waystone_save = move |settings: HotkeySettings| {
-        waystone_check_hotkey.set(settings.clone());
-        let backend = backend_waystone.clone();
-        spawn(async move {
-            backend
-                .0
-                .set_hotkey("waystoneCheck".to_string(), settings.key, settings.modifiers)
-                .await;
-        });
-    };
+    let on_price_save = save("priceCheck", "Price Check", price_hotkey);
+    let on_quick_save = save("quickTrade", "Quick Trade Search", quick_trade_hotkey);
+    let on_item_save = save("itemCheck", "Item Check", item_check_hotkey);
+    let on_waystone_save = save("waystoneCheck", "Waystone Check", waystone_check_hotkey);
 
     let backend_auto_copy = backend.clone();
     let on_toggle_auto_copy = move |_| {
+        if saving() {
+            return;
+        }
+        saving.set(true);
         let next = !auto_copy();
-        auto_copy.set(next);
         let backend = backend_auto_copy.clone();
         spawn(async move {
-            backend.0.set_auto_copy(next).await;
+            match backend.0.set_auto_copy(next).await {
+                Ok(()) => {
+                    auto_copy.set(next);
+                    errors.write().remove("Auto-copy");
+                }
+                Err(error) => {
+                    errors.write().insert("Auto-copy".to_owned(), error);
+                }
+            }
+            saving.set(false);
         });
     };
 
@@ -1195,12 +1213,16 @@ pub fn HotkeySettingsView(#[props(default)] backend: BackendHandle) -> Element {
     rsx! {
         div { class: "settings__section",
             SectionRule { title: "Global Hotkeys" }
+            if !auto_copy_supported() {
+                span { class: "settings__note", "Copy the item in-game with Ctrl+C, then press a hotkey to read it from the clipboard." }
+            }
 
             div { class: "po-panel settings__panel",
                 HotkeyEditor {
                     title: "Price Check",
                     subtitle: "Reads the clipboard, opens the floating panel and searches all mods",
                     settings: price_hotkey(),
+                    disabled: saving(),
                     on_save: on_price_save,
                 }
             }
@@ -1209,59 +1231,69 @@ pub fn HotkeySettingsView(#[props(default)] backend: BackendHandle) -> Element {
                     title: "Quick Trade Search",
                     subtitle: "Opens the floating panel without searching so you can pick mods",
                     settings: quick_trade_hotkey(),
+                    disabled: saving(),
                     on_save: on_quick_save,
                 }
             }
             div { class: "po-panel settings__panel",
                 HotkeyEditor {
                     title: "Item Check",
-                    subtitle: "Opens a floating item breakdown for the item under the cursor",
+                    subtitle: "Opens a floating breakdown for the copied item",
                     settings: item_check_hotkey(),
+                    disabled: saving(),
                     on_save: on_item_save,
                 }
             }
             div { class: "po-panel settings__panel",
                 HotkeyEditor {
                     title: "Waystone Check",
-                    subtitle: "Opens a floating waystone analysis for the item under the cursor",
+                    subtitle: "Opens a floating analysis for the copied waystone",
                     settings: waystone_check_hotkey(),
+                    disabled: saving(),
                     on_save: on_waystone_save,
                 }
             }
 
-            SectionRule { title: "Auto-copy" }
+            for (title, message) in errors() {
+                div { class: "settings__error", role: "alert", "{title} — {message}" }
+            }
 
-            div { class: "po-panel settings__panel settings__panel--tight",
-                button {
-                    r#type: "button",
-                    class: "settings__switch-row",
-                    role: "switch",
-                    "aria-checked": if auto_copy_on { "true" } else { "false" },
-                    "aria-label": "Auto-copy from game",
-                    onclick: on_toggle_auto_copy,
-                    span { "Auto-copy from game" }
-                    span { class: "{switch_class}", "aria-hidden": "true",
-                        span { class: "settings__switch-knob" }
+            if auto_copy_supported() {
+                SectionRule { title: "Auto-copy" }
+
+                div { class: "po-panel settings__panel settings__panel--tight",
+                    button {
+                        r#type: "button",
+                        class: "settings__switch-row",
+                        role: "switch",
+                        "aria-checked": if auto_copy_on { "true" } else { "false" },
+                        "aria-label": "Auto-copy from game",
+                        disabled: saving(),
+                        onclick: on_toggle_auto_copy,
+                        span { "Auto-copy from game" }
+                        span { class: "{switch_class}", "aria-hidden": "true",
+                            span { class: "settings__switch-knob" }
+                        }
                     }
-                }
-                div { class: "settings__row",
-                    span { class: "settings__row-label", "Accessibility" }
-                    span { class: status_class, role: "status", "aria-live": "polite", "{status_text}" }
-                }
-                div { class: "settings__actions",
-                    PoButton {
-                        kind: ButtonKind::Secondary,
-                        onclick: on_open_accessibility,
-                        "Open Accessibility Settings"
+                    div { class: "settings__row",
+                        span { class: "settings__row-label", "Accessibility" }
+                        span { class: status_class, role: "status", "aria-live": "polite", "{status_text}" }
                     }
-                    PoButton {
-                        kind: ButtonKind::Secondary,
-                        onclick: on_recheck,
-                        "Re-check"
+                    div { class: "settings__actions",
+                        PoButton {
+                            kind: ButtonKind::Secondary,
+                            onclick: on_open_accessibility,
+                            "Open Accessibility Settings"
+                        }
+                        PoButton {
+                            kind: ButtonKind::Secondary,
+                            onclick: on_recheck,
+                            "Re-check"
+                        }
                     }
-                }
-                span { class: "settings__note",
-                    "Auto-copy sends Control+Option+Command+C to the game before reading the clipboard."
+                    span { class: "settings__note",
+                        "Auto-copy sends Control+Option+Command+C to the game before reading the clipboard."
+                    }
                 }
             }
         }
@@ -1275,55 +1307,29 @@ pub fn HotkeyEditor(
     title: String,
     subtitle: String,
     settings: HotkeySettings,
+    #[props(default)] disabled: bool,
     on_save: EventHandler<HotkeySettings>,
 ) -> Element {
-    let initial_key = settings.key.to_lowercase();
-    let initial_option = settings.modifiers & MOD_OPTION != 0;
-    let initial_control = settings.modifiers & MOD_CONTROL != 0;
-    let initial_command = settings.modifiers & MOD_COMMAND != 0;
-    let initial_shift = settings.modifiers & MOD_SHIFT != 0;
-    let mut key = use_signal(move || initial_key);
-    let mut use_option = use_signal(move || initial_option);
-    let mut use_control = use_signal(move || initial_control);
-    let mut use_command = use_signal(move || initial_command);
-    let mut use_shift = use_signal(move || initial_shift);
+    let current_key = settings.key.to_lowercase();
+    let option = settings.modifiers & MOD_OPTION != 0;
+    let control = settings.modifiers & MOD_CONTROL != 0;
+    let command = settings.modifiers & MOD_COMMAND != 0;
+    let shift = settings.modifiers & MOD_SHIFT != 0;
+    let display = settings.display_string();
 
-    let option = use_option();
-    let control = use_control();
-    let command = use_command();
-    let shift = use_shift();
-    let current_key = key();
-    let display = build_hotkey(&current_key, option, control, command, shift).display_string();
-
-    let on_option = move |_| {
-        let next = !use_option();
-        use_option.set(next);
-        on_save.call(build_hotkey(&key(), next, use_control(), use_command(), use_shift()));
-    };
-    let on_control = move |_| {
-        let next = !use_control();
-        use_control.set(next);
-        on_save.call(build_hotkey(&key(), use_option(), next, use_command(), use_shift()));
-    };
-    let on_command = move |_| {
-        let next = !use_command();
-        use_command.set(next);
-        on_save.call(build_hotkey(&key(), use_option(), use_control(), next, use_shift()));
-    };
-    let on_shift = move |_| {
-        let next = !use_shift();
-        use_shift.set(next);
-        on_save.call(build_hotkey(&key(), use_option(), use_control(), use_command(), next));
-    };
+    let toggle = EventHandler::new(move |modifier: i64| {
+        on_save.call(HotkeySettings::new(
+            &settings.key,
+            settings.modifiers ^ modifier,
+        ));
+    });
     let on_key = move |selected: String| {
-        let lower = selected.to_lowercase();
-        key.set(lower.clone());
         on_save.call(build_hotkey(
-            &lower,
-            use_option(),
-            use_control(),
-            use_command(),
-            use_shift(),
+            &selected.to_lowercase(),
+            option,
+            control,
+            command,
+            shift,
         ));
     };
 
@@ -1361,7 +1367,8 @@ pub fn HotkeyEditor(
                         role: "checkbox",
                         "aria-checked": if option { "true" } else { "false" },
                         "aria-label": "{option_label}",
-                        onclick: on_option,
+                        disabled,
+                        onclick: move |_| toggle.call(MOD_OPTION),
                         "⌥"
                     }
                     button {
@@ -1370,7 +1377,8 @@ pub fn HotkeyEditor(
                         role: "checkbox",
                         "aria-checked": if control { "true" } else { "false" },
                         "aria-label": "{control_label}",
-                        onclick: on_control,
+                        disabled,
+                        onclick: move |_| toggle.call(MOD_CONTROL),
                         "⌃"
                     }
                     button {
@@ -1379,7 +1387,8 @@ pub fn HotkeyEditor(
                         role: "checkbox",
                         "aria-checked": if command { "true" } else { "false" },
                         "aria-label": "{command_label}",
-                        onclick: on_command,
+                        disabled,
+                        onclick: move |_| toggle.call(MOD_COMMAND),
                         "⌘"
                     }
                     button {
@@ -1388,13 +1397,15 @@ pub fn HotkeyEditor(
                         role: "checkbox",
                         "aria-checked": if shift { "true" } else { "false" },
                         "aria-label": "{shift_label}",
-                        onclick: on_shift,
+                        disabled,
+                        onclick: move |_| toggle.call(MOD_SHIFT),
                         "⇧"
                     }
                 }
                 PoSelect {
                     options: available_keys(),
                     value: current_key.to_uppercase(),
+                    disabled,
                     onchange: on_key,
                     aria_label: key_label,
                     class: "hotkey-editor__key",

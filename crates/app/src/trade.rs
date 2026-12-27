@@ -130,6 +130,8 @@ pub struct FetchedItem {
     pub mutated_mods: Option<Vec<String>>,
     /// Tier numbers per API mod key, aligned with the stored mod descriptions.
     pub mod_tiers: Option<BTreeMap<String, Vec<Option<i32>>>>,
+    /// Trade sort hashes (`stat.<domain>.<id>`) per API mod key, aligned with the stored mods.
+    pub mod_hashes: Option<BTreeMap<String, Vec<Option<String>>>>,
     pub sockets: Option<Vec<ItemSocket>>,
     pub stack_size: Option<i64>,
     pub max_stack_size: Option<i64>,
@@ -152,19 +154,31 @@ fn entry_tier(entry: &Value) -> Option<i32> {
     })
 }
 
+/// Sort hash for an object-form mod entry when it is a non-empty `stat.*` string.
+fn entry_hash(entry: &Value) -> Option<String> {
+    let hash = entry.as_object()?.get("hash")?.as_str()?;
+    (!hash.is_empty() && hash.starts_with("stat.")).then(|| hash.to_string())
+}
+
 /// Live fetch mod entries are objects (`{"description": "...", "mods": [...]}`); older fixtures
-/// use plain strings. Returns the non-empty descriptions and their aligned tiers (only when at
-/// least one entry carries a tier).
+/// use plain strings. Returns the non-empty descriptions and their aligned tiers/hashes (only
+/// when at least one entry carries a tier/hash).
 fn mods_and_tiers(
     obj: &Map<String, Value>,
     key: &str,
-) -> (Option<Vec<String>>, Option<Vec<Option<i32>>>) {
+) -> (
+    Option<Vec<String>>,
+    Option<Vec<Option<i32>>>,
+    Option<Vec<Option<String>>>,
+) {
     let Some(entries) = obj.get(key).and_then(Value::as_array) else {
-        return (None, None);
+        return (None, None, None);
     };
     let mut mods = Vec::new();
     let mut tiers = Vec::new();
+    let mut hashes = Vec::new();
     let mut any_tier = false;
+    let mut any_hash = false;
     for entry in entries {
         let text = match entry {
             Value::String(s) => s.clone(),
@@ -180,10 +194,17 @@ fn mods_and_tiers(
         }
         let tier = entry_tier(entry);
         any_tier |= tier.is_some();
+        let hash = entry_hash(entry);
+        any_hash |= hash.is_some();
         mods.push(text);
         tiers.push(tier);
+        hashes.push(hash);
     }
-    (Some(mods), any_tier.then_some(tiers))
+    (
+        Some(mods),
+        any_tier.then_some(tiers),
+        any_hash.then_some(hashes),
+    )
 }
 
 fn int_value(value: &Value) -> Option<i64> {
@@ -214,10 +235,14 @@ impl<'de> Deserialize<'de> for FetchedItem {
                 .and_then(|v| serde_json::from_value::<Vec<ItemProperty>>(v.clone()).ok())
         };
         let mut mod_tiers: BTreeMap<String, Vec<Option<i32>>> = BTreeMap::new();
+        let mut mod_hashes: BTreeMap<String, Vec<Option<String>>> = BTreeMap::new();
         let mut mods = |key: &str| {
-            let (texts, tiers) = mods_and_tiers(obj, key);
+            let (texts, tiers, hashes) = mods_and_tiers(obj, key);
             if let Some(tiers) = tiers {
                 mod_tiers.insert(key.to_string(), tiers);
+            }
+            if let Some(hashes) = hashes {
+                mod_hashes.insert(key.to_string(), hashes);
             }
             texts
         };
@@ -249,6 +274,7 @@ impl<'de> Deserialize<'de> for FetchedItem {
             desecrated_mods,
             mutated_mods,
             mod_tiers: (!mod_tiers.is_empty()).then_some(mod_tiers),
+            mod_hashes: (!mod_hashes.is_empty()).then_some(mod_hashes),
             sockets: obj.get("sockets").and_then(|v| {
                 serde_json::from_value::<Vec<ItemSocket>>(v.clone()).ok()
             }),
@@ -1130,6 +1156,18 @@ mod tests {
         // Object-form entries without `mods[].tier` and legacy string lists produce no tiers.
         assert_eq!(live.mod_tiers, None);
         assert_eq!(legacy.mod_tiers, None);
+        // Sort hashes come from each object entry's `hash`, aligned with the kept mods.
+        let hashes = live.mod_hashes.as_ref().expect("hash map");
+        assert_eq!(
+            hashes.get("implicitMods"),
+            Some(&vec![Some("stat.implicit.stat_1".to_string())])
+        );
+        assert_eq!(
+            hashes.get("explicitMods"),
+            Some(&vec![Some("stat.explicit.stat_3299347043".to_string())])
+        );
+        assert_eq!(hashes.get("enchantMods"), None);
+        assert_eq!(legacy.mod_hashes, None);
     }
 
     #[test]
@@ -1149,10 +1187,12 @@ mod tests {
                   },
                   {
                     "description": "+25% to Fire Resistance",
+                    "hash": "stat.explicit.stat_2",
                     "mods": [{"name": "of the Kiln", "tier": "S2"}]
                   },
                   {
                     "description": "+5 to Strength",
+                    "hash": "not-a-stat-hash",
                     "mods": [{"name": "of the Bear", "tier": "3"}]
                   },
                   {"description": "Untiered", "mods": []}
@@ -1187,6 +1227,19 @@ mod tests {
         assert_eq!(tiers.get("craftedMods"), Some(&vec![Some(4)]));
         assert!(!tiers.contains_key("implicitMods"));
         assert!(!tiers.contains_key("runeMods"));
+        let hashes = item.mod_hashes.as_ref().expect("hash map");
+        assert_eq!(
+            hashes.get("explicitMods"),
+            Some(&vec![
+                Some("stat.explicit.stat_1".to_string()),
+                Some("stat.explicit.stat_2".to_string()),
+                None,
+                None,
+            ])
+        );
+        assert!(!hashes.contains_key("implicitMods"));
+        assert!(!hashes.contains_key("runeMods"));
+        assert!(!hashes.contains_key("craftedMods"));
     }
 
     #[test]

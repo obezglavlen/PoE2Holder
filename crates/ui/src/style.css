@@ -136,8 +136,7 @@ body {
   user-select: none;
   -webkit-user-select: none;
 }
-input,
-textarea {
+input {
   user-select: text;
   -webkit-user-select: text;
 }
@@ -691,38 +690,6 @@ button {
   font-variant-numeric: tabular-nums;
 }
 
-/* ---------- PoTextEditor ---------- */
-.po-editor {
-  display: block;
-  box-sizing: border-box;
-  transition:
-    border-color 90ms ease-out,
-    box-shadow 90ms ease-out;
-}
-.po-editor:focus-within {
-  border-color: var(--accent);
-  box-shadow: 0 0 3px rgba(210, 178, 114, 0.16);
-}
-.po-editor__input {
-  display: block;
-  box-sizing: border-box;
-  width: 100%;
-  padding: 7px 8px;
-  border: none;
-  outline: none;
-  resize: vertical;
-  background: transparent;
-  color: var(--text-primary);
-  font-family: var(--font-serif);
-  font-size: 12.5px;
-  line-height: 1.35;
-  caret-color: var(--accent);
-}
-.po-editor__input::placeholder {
-  color: var(--text-muted);
-  opacity: 1;
-}
-
 /* ---------- PoCheckbox socket (16×16, inner diamond 6.5 on gold fill) ---------- */
 .po-checkbox {
   position: relative;
@@ -1224,8 +1191,9 @@ button {
   width: 5ch;
   min-width: 5ch;
   max-width: 8ch;
-  padding: 0;
+  padding: 0 0 1px;
   border: none;
+  border-bottom: 1px solid var(--border);
   outline: none;
   background: transparent;
   color: inherit;
@@ -1240,10 +1208,45 @@ button {
     width: auto;
   }
 }
+.item-card__stat-input:hover {
+  border-bottom-color: var(--accent-dim);
+}
+.item-card__stat-input:focus {
+  border-bottom-color: var(--accent);
+}
 .item-card__stat-input:focus-visible {
   outline: 1px solid var(--accent);
   outline-offset: 2px;
   border-radius: 2px;
+}
+.item-card__stat--sortable {
+  padding: 0;
+  border: none;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  cursor: pointer;
+}
+.item-card__stat--sortable:hover {
+  background: rgba(210, 178, 114, 0.05);
+  border-radius: 4px;
+}
+.item-card__stat--sortable:focus-visible {
+  outline: 1px solid var(--accent);
+  outline-offset: 2px;
+  border-radius: 4px;
+}
+.item-card__sort-icon,
+.mod-row__sort-icon {
+  color: var(--accent);
+  flex: none;
+}
+.item-card__sort-icon {
+  margin-left: 2px;
+  vertical-align: middle;
+}
+.mod-row__sort-icon {
+  margin-top: 2px;
 }
 .item-card__stat-input::placeholder {
   color: var(--text-muted);
@@ -1280,7 +1283,8 @@ button {
 .item-card__mods-header {
   margin-bottom: 2px;
 }
-.item-card__mods .mod-row[role="checkbox"] {
+.item-card__mods .mod-row[role="checkbox"],
+.item-card__mods .mod-row--sortable {
   cursor: pointer;
 }
 .item-card__mod-group {
@@ -1714,6 +1718,20 @@ button {
   font-weight: 600;
   white-space: nowrap;
 }
+.listing-card__price--sortable {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  padding: 0;
+  border: none;
+  background: transparent;
+  cursor: pointer;
+}
+.listing-card__price--sortable:focus-visible {
+  outline: 1px solid var(--accent);
+  outline-offset: 2px;
+  border-radius: 2px;
+}
 .listing-card__actions {
   display: flex;
   flex-wrap: wrap;
@@ -1791,20 +1809,14 @@ button {
   min-height: 0;
   background: var(--background);
 }
-.waystones__input,
-.craft__input {
-  display: flex;
-  flex-direction: column;
-  gap: 8px;
-  flex: none;
-  padding: 12px;
-}
-.waystones__actions,
-.craft__actions {
+.waystones__header,
+.craft__header {
   display: flex;
   align-items: center;
   justify-content: flex-end;
   gap: 8px;
+  flex: none;
+  padding: 12px;
 }
 .waystones__scroll,
 .craft__scroll {
@@ -1817,6 +1829,9 @@ button {
 .waystones__scroll::-webkit-scrollbar,
 .craft__scroll::-webkit-scrollbar {
   display: none;
+}
+.waystones__error {
+  padding: 12px 12px 0;
 }
 .waystones__empty {
   box-sizing: border-box;

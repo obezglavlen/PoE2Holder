@@ -4,17 +4,20 @@
 use std::sync::atomic::{AtomicU64, Ordering};
 
 use dioxus::prelude::*;
+use poe2holder_core::{ParsedItem, Rarity};
 
 use crate::backend::{
-    FetchedListing, ListingInfoExt, Poe2ScoutPricePoint, PriceSummary, PricedResult,
+    BackendHandle, FetchedListing, ListingInfoExt, Poe2ScoutPricePoint, PriceSummary, PricedResult,
     PricedResultExt, QueryMode,
 };
 use crate::controls::{sleep_ms, ButtonKind, PoButton, PoSelect};
 use crate::icons::{Icon, Icons};
-use crate::item_card::{extra_mods_group, ItemCard, ItemCardData};
-use crate::item_kit::format_price;
+use crate::item_card::{
+    extra_mods_group, sort_direction_icon, ItemCard, ItemCardData, ItemCardSort,
+};
+use crate::item_kit::{format_price, PoErrorBanner};
 use crate::primitives::{PoPlaque, SectionRule};
-use crate::trade_query_editor::extra_listing_mods;
+use crate::trade_query_editor::{extra_listing_mods, SortDirection};
 
 static NEXT_GRADIENT: AtomicU64 = AtomicU64::new(1);
 
@@ -188,7 +191,6 @@ fn catmull_rom_path(points: &[(f64, f64)]) -> String {
 }
 
 /// Poe2Scout price-history chart as a hand-built inline SVG (`PriceHistoryView`).
-/// TODO: load currencies/items/history through the Backend; this renders the given points.
 #[component]
 pub fn PriceHistoryView(
     #[props(default)] points: Vec<Poe2ScoutPricePoint>,
@@ -447,14 +449,62 @@ pub fn ListingRowView(
     }
 }
 
+#[derive(Clone, Default, PartialEq)]
+pub enum PriceHistory {
+    #[default]
+    Hidden,
+    Loading,
+    Loaded {
+        points: Vec<Poe2ScoutPricePoint>,
+        currency_name: String,
+    },
+    Failed(String),
+}
+
+pub(crate) async fn load_price_history(
+    backend: BackendHandle,
+    item: ParsedItem,
+    league: String,
+    mut history: Signal<PriceHistory>,
+    generation: Signal<u64>,
+    request: u64,
+) {
+    if !matches!(item.rarity, Rarity::Unique | Rarity::Currency) {
+        return;
+    }
+    history.set(PriceHistory::Loading);
+    let currency = backend.0.app_state().await.price_history_currency;
+    if generation() != request {
+        return;
+    }
+    let result = backend.0.scout_price_history(&item, &league, &currency).await;
+    if generation() != request {
+        return;
+    }
+    let points = match result {
+        Ok(points) => points,
+        Err(message) => {
+            history.set(PriceHistory::Failed(message));
+            return;
+        }
+    };
+    let currency_name = backend.0.scout_currencies(&league).await
+        .into_iter()
+        .find(|entry| entry.api_id.eq_ignore_ascii_case(&currency))
+        .map(|entry| entry.text)
+        .unwrap_or(currency);
+    if generation() == request {
+        history.set(PriceHistory::Loaded { points, currency_name });
+    }
+}
+
 /// Gold price plaque, trade actions, ledger-style cheapest listings and the price-history
 /// chart for a price summary (`PriceSummaryView`).
 #[component]
 pub fn PriceSummaryView(
     summary: PriceSummary,
     #[props(default)] compact: bool,
-    #[props(default)] history: Vec<Poe2ScoutPricePoint>,
-    #[props(default)] history_currency: String,
+    #[props(default)] history: PriceHistory,
     on_open_trade: EventHandler<(String, Option<String>)>,
     #[props(default)] on_add_to_live_search: Option<EventHandler<()>>,
     #[props(default)] on_copy_whisper: Option<EventHandler<String>>,
@@ -537,6 +587,11 @@ pub fn PriceSummaryView(
                     }
                 }
             }
+            if summary.failed_fetch_batches > 0 {
+                span { class: "text-warning", role: "status",
+                    "Partial results. Some listings failed to load. Select Search Trade to retry."
+                }
+            }
             div { class: "price-summary__actions",
                 PoButton {
                     kind: ButtonKind::Secondary,
@@ -568,7 +623,19 @@ pub fn PriceSummaryView(
                     }
                 }
             }
-            PriceHistoryView { points: history, currency_name: history_currency, compact }
+            match history {
+                PriceHistory::Hidden => rsx! {},
+                PriceHistory::Loading => rsx! {
+                    span { class: "price-history__empty", role: "status", "Loading price history…" }
+                },
+                PriceHistory::Loaded { points, currency_name } => rsx! {
+                    PriceHistoryView { points, currency_name, compact }
+                },
+                PriceHistory::Failed(message) => rsx! {
+                    SectionRule { title: "Price History" }
+                    PoErrorBanner { message }
+                },
+            }
         }
     }
 }
@@ -578,6 +645,7 @@ pub fn PriceSummaryView(
 #[component]
 pub fn TradeListingCard(
     listing: FetchedListing,
+    #[props(default)] sort: Option<ItemCardSort>,
     #[props(default)] on_open_trade: Option<EventHandler<()>>,
     #[props(default)] trade_busy: bool,
     #[props(default)] on_copy_whisper: Option<EventHandler<String>>,
@@ -595,15 +663,44 @@ pub fn TradeListingCard(
         }
     };
     let show_copy = whisper.is_some() && on_copy_whisper.is_some();
+    let price_node: Element = match &sort {
+        Some(sort) => {
+            let direction = match sort.active.as_ref() {
+                Some(active) if active.key == "price" => Some(active.direction),
+                Some(_) => None,
+                // Default normal request sorts by price asc.
+                None => Some(SortDirection::Asc),
+            };
+            let on_sort = sort.on_sort;
+            rsx! {
+                button {
+                    r#type: "button",
+                    class: "listing-card__price listing-card__price--sortable",
+                    onclick: move |_| on_sort.call("price".to_string()),
+                    "{price}"
+                    if let Some(direction) = direction {
+                        Icon {
+                            name: sort_direction_icon(direction),
+                            size: 10,
+                            class: "item-card__sort-icon".to_string(),
+                        }
+                    }
+                }
+            }
+        }
+        None => rsx! {
+            span { class: "listing-card__price", "{price}" }
+        },
+    };
     rsx! {
         div { class: "po-panel listing-card",
-            ItemCard { data }
+            ItemCard { data, sort: sort.clone() }
             div { class: "listing-card__footer",
                 div { class: "listing-card__commerce",
                     if let Some(seller) = seller {
                         span { class: "listing-card__seller", "{seller}" }
                     }
-                    span { class: "listing-card__price", "{price}" }
+                    {price_node}
                 }
                 div { class: "listing-card__actions",
                     if show_copy {

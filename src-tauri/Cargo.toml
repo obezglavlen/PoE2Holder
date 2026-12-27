@@ -1,6 +1,6 @@
 [package]
 name = "poe2holder-tauri"
-version = "0.5.1"
+version = "0.5.2"
 edition = "2021"
 
 [lib]
@@ -18,9 +18,13 @@ poe2holder-core = { path = "../crates/core" }
 poe2holder-api = { path = "../crates/api" }
 poe2holder-app = { path = "../crates/app" }
 uuid = { version = "1", features = ["v4"] }
+url = "2"
 tauri-plugin-global-shortcut = "2"
 tauri-plugin-clipboard-manager = "2"
 
 [target.'cfg(target_os = "macos")'.dependencies]
 tauri-nspanel = "2.1"
 objc2-app-kit = "0.3"
+
+[target.'cfg(target_os = "windows")'.dependencies]
+windows-sys = { version = "0.59", features = ["Win32_UI_Shell", "Win32_UI_WindowsAndMessaging"] }

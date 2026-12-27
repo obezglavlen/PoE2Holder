@@ -111,6 +111,6 @@ on macOS, `%APPDATA%\Poe2Holder` on Windows.
 ## Windows notes
 
 The Windows build uses the MSVC toolchain, ships with WebView2 and creates an NSIS `.exe`
-installer. The Windows platform layer (`src-tauri/src/platform/windows.rs`), Credential Manager
-storage and Windows install discovery compile for Windows and pass the CI smoke build, but have
-not been exercised on real Windows hardware here.
+installer. During setup, browse to the folder containing the PoE2 executable. Copy the item
+in-game before pressing a global hotkey. Windows uses manual folder selection and clipboard
+capture.

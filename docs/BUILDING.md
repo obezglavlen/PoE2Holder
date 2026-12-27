@@ -75,8 +75,9 @@ quarantine from a downloaded copy with `xattr -dr com.apple.quarantine "PoE2 Hol
 
 ## macOS (CI)
 
-`.github/workflows/build-macos.yml` runs on `macos-latest` for pushes to `main`/`rust`,
-pull requests, version tags (`v*`), and manual `workflow_dispatch`. It installs Rust + the
+`.github/workflows/build-macos.yml` runs on `macos-latest` for published GitHub releases
+(`release: published`) and manual `workflow_dispatch`, and attaches each `.dmg` to the release
+(plus uploads it as a workflow artifact). It installs Rust + the
 wasm32 target + `dioxus-cli` 0.7.10 + `tauri-cli`, builds the frontend (`cargo run --release -p
 xtask` → `dx build --release --platform web`), then runs `cargo tauri build --target <triple>
 --bundles app` for both `aarch64-apple-darwin` (arm64) and `x86_64-apple-darwin` (x86_64) in a
@@ -104,8 +105,9 @@ script only adds the `dist\` copy.
 
 ## Windows (CI)
 
-`.github/workflows/build-windows.yml` runs on `windows-latest` for pushes to `main`/`rust`,
-pull requests, version tags (`v*`), and manual `workflow_dispatch`. It installs Rust + the wasm32 target,
+`.github/workflows/build-windows.yml` runs on `windows-latest` for published GitHub releases
+(`release: published`) and manual `workflow_dispatch`, and attaches the `.exe` to the release
+(plus uploads it as a workflow artifact). It installs Rust + the wasm32 target,
 `dioxus-cli` 0.7.10 and `tauri-cli`, runs `scripts/build-windows.ps1`, and uploads
 `dist/*.exe` as the `poe2holder-windows` artifact.
 

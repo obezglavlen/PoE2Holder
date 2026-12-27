@@ -1,11 +1,12 @@
 name: Build Windows installers
 
 on:
+  release:
+    types: [published]
   workflow_dispatch:
-  pull_request:
-  push:
-    branches: [main, rust]
-    tags: ["v*"]
+
+permissions:
+  contents: write
 
 jobs:
   build-windows:
@@ -37,3 +38,12 @@ jobs:
           name: poe2holder-windows
           path: dist/*.exe
           if-no-files-found: error
+
+      - name: Attach exe to release
+        if: github.event_name == 'release'
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          $tag = "${{ github.event.release.tag_name }}"
+          Get-ChildItem dist/*.exe | ForEach-Object { gh release upload $tag $_.FullName --clobber }

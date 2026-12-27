@@ -1,0 +1,42 @@
+name: Warm build CLI cache
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - .github/workflows/build-macos.yml
+      - .github/workflows/warm-build-cli-cache.yml
+  workflow_dispatch:
+  schedule:
+    - cron: '0 6 * * 1'
+
+permissions:
+  contents: read
+
+jobs:
+  cache-clis:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: macos-latest
+            extension: ''
+          - os: windows-latest
+            extension: '.exe'
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: dtolnay/rust-toolchain@stable
+      - name: Cache build CLIs
+        id: cli-cache
+        uses: actions/cache@v4
+        with:
+          path: |
+            ~/.cargo/bin/dx${{ matrix.extension }}
+            ~/.cargo/bin/cargo-tauri${{ matrix.extension }}
+          key: cli-v1-${{ runner.os }}-${{ runner.arch }}-dioxus-0.7.10-tauri-2.13.1
+      - name: Install dioxus-cli
+        if: steps.cli-cache.outputs.cache-hit != 'true'
+        run: cargo install dioxus-cli --locked --version 0.7.10
+      - name: Install tauri-cli
+        if: steps.cli-cache.outputs.cache-hit != 'true'
+        run: cargo install tauri-cli --locked --version 2.13.1

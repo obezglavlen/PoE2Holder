@@ -11,12 +11,7 @@ foreach ($tool in @("cargo", "dx")) {
     }
 }
 
-# Frontend: dx build --release --platform web in crates\ui, copied into crates\ui\dist.
-# (cargo tauri build runs the same helper again via beforeBuildCommand; it is incremental.)
-cargo run --release -p xtask
-if ($LASTEXITCODE -ne 0) { throw "frontend build failed" }
-
-# Only the NSIS .exe installer (no MSI) for the workspace member src-tauri.
+# Tauri's beforeBuildCommand builds the frontend; produce only the NSIS installer.
 if ($env:POE2HOLDER_SIGN_UPDATES -eq "1") {
     cargo tauri build --bundles nsis --config (Join-Path $root "src-tauri\tauri.updater.conf.json")
 } else {

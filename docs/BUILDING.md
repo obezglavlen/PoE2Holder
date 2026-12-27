@@ -12,7 +12,7 @@ Common:
 - Dioxus CLI: `cargo install dioxus-cli --locked --version 0.7.10`
   (pin the version to the `dioxus` crate in `Cargo.lock`; other 0.7.x `dx` builds log a version
   incompatibility error)
-- Tauri CLI 2: `cargo install tauri-cli --locked`
+- Tauri CLI 2: `cargo install tauri-cli --locked --version 2.13.1`
 
 Platform:
 
@@ -78,10 +78,9 @@ quarantine from a downloaded copy with `xattr -dr com.apple.quarantine "PoE2 Hol
 `.github/workflows/build-macos.yml` runs on `macos-latest` for published GitHub releases
 (`release: published`) and manual `workflow_dispatch`, and attaches each `.dmg` to the release
 (plus uploads it as a workflow artifact). It installs Rust + the
-wasm32 target + `dioxus-cli` 0.7.10 + `tauri-cli`, builds the frontend (`cargo run --release -p
-xtask` → `dx build --release --platform web`), then runs `cargo tauri build --target <triple>
+wasm32 target + `dioxus-cli` 0.7.10 + `tauri-cli` 2.13.1, then runs `cargo tauri build --target <triple>
 --bundles app` for both `aarch64-apple-darwin` (arm64) and `x86_64-apple-darwin` (x86_64) in a
-matrix, packages each `.dmg` (from the `.app` via `hdiutil`) into `dist/`, and uploads them as the
+matrix (Tauri builds the frontend via `beforeBuildCommand`), packages each `.dmg` (from the `.app` via `hdiutil`) into `dist/`, and uploads them as the
 `poe2holder-macos-arm64` and `poe2holder-macos-x86_64` artifacts.
 
 The app is ad-hoc signed (no Developer ID / notarization), so users still need right-click →
@@ -96,9 +95,9 @@ From a PowerShell prompt at the repository root, after installing the prerequisi
 pwsh scripts/build-windows.ps1
 ```
 
-The script runs the frontend build (`cargo run --release -p xtask` → `dx build --release
---platform web`), runs `cargo tauri build --bundles nsis` (which produces the NSIS `.exe`
-under `target\release\bundle\nsis\`), and copies the resulting `*.exe` installer into `dist\`.
+The script runs `cargo tauri build --bundles nsis`, which builds the frontend via
+`beforeBuildCommand` and produces the NSIS `.exe` under `target\release\bundle\nsis\`.
+It then copies the installer into `dist\`.
 
 Running `cargo tauri build --bundles nsis` directly from the repo root does the same build; the
 script only adds the `dist\` copy.
@@ -108,11 +107,15 @@ script only adds the `dist\` copy.
 `.github/workflows/build-macos.yml` also runs on `windows-latest` for published GitHub releases
 (`release: published`) and manual `workflow_dispatch`, and attaches the `.exe` to the release
 (plus uploads it as a workflow artifact). It installs Rust + the wasm32 target,
-`dioxus-cli` 0.7.10 and `tauri-cli`, runs `scripts/build-windows.ps1`, and uploads
+`dioxus-cli` 0.7.10 and `tauri-cli` 2.13.1, runs `scripts/build-windows.ps1`, and uploads
 `dist/*.exe` as the `poe2holder-windows` artifact.
 
 The Windows build has not been executed in this workspace; the workflow is the supported way to
 produce and verify the Windows installer.
+
+Release jobs restore versioned CLI binaries separately from Cargo dependencies. The
+`warm-build-cli-cache.yml` workflow populates the default-branch cache on workflow changes and
+weekly, so release tags can reuse it. A cache miss compiles the pinned tools as a fallback.
 
 ## Automatic updates
 

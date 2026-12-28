@@ -4,7 +4,7 @@ use std::sync::OnceLock;
 use regex::Regex;
 use serde::{Deserialize, Serialize};
 
-use crate::item::Mod;
+use crate::item::{parsed_item_derived, Mod, ParsedItem};
 use crate::mod_matcher::{ModMatch, ModType};
 
 // Trade query types used by pseudo filters.
@@ -36,6 +36,8 @@ enum BaseStat {
     Life,
     Mana,
     EnergyShield,
+    IncreasedEnergyShield,
+    MovementSpeed,
     Strength,
     Dexterity,
     Intelligence,
@@ -87,6 +89,8 @@ pub struct PseudoConverter;
 
 const RESISTANCE_PATTERN: &str =
     r"(?i)^[+-]?(\d+(?:\.\d+)?)% to (Fire|Cold|Lightning|Chaos) Resistance$";
+const DUAL_RESISTANCE_PATTERN: &str =
+    r"(?i)^[+-]?(\d+(?:\.\d+)?)% to (Fire|Cold|Lightning|Chaos) and (Fire|Cold|Lightning|Chaos) Resistances$";
 
 fn number_pattern() -> &'static str {
     r"(\d+(?:\.\d+)?)"
@@ -101,6 +105,14 @@ fn simple_rule_specs() -> Vec<(String, Vec<BaseStat>)> {
             format!(r"(?i)^[+-]?{} to maximum Energy Shield$", n),
             vec![BaseStat::EnergyShield],
         ),
+        (
+            format!(r"(?i)^[+-]?{}% increased maximum Energy Shield$", n),
+            vec![BaseStat::IncreasedEnergyShield],
+        ),
+        (
+            format!(r"(?i)^[+-]?{}% increased Movement Speed$", n),
+            vec![BaseStat::MovementSpeed],
+        ),
         (format!(r"(?i)^[+-]?{} to Strength$", n), vec![BaseStat::Strength]),
         (format!(r"(?i)^[+-]?{} to Dexterity$", n), vec![BaseStat::Dexterity]),
         (
@@ -110,6 +122,18 @@ fn simple_rule_specs() -> Vec<(String, Vec<BaseStat>)> {
         (
             format!(r"(?i)^[+-]?{} to all Attributes$", n),
             vec![BaseStat::Strength, BaseStat::Dexterity, BaseStat::Intelligence],
+        ),
+        (
+            format!(r"(?i)^[+-]?{} to Strength and Dexterity$", n),
+            vec![BaseStat::Strength, BaseStat::Dexterity],
+        ),
+        (
+            format!(r"(?i)^[+-]?{} to Strength and Intelligence$", n),
+            vec![BaseStat::Strength, BaseStat::Intelligence],
+        ),
+        (
+            format!(r"(?i)^[+-]?{} to Dexterity and Intelligence$", n),
+            vec![BaseStat::Dexterity, BaseStat::Intelligence],
         ),
         (
             format!(r"(?i)^[+-]?{}% to all Elemental Resistances$", n),
@@ -130,6 +154,63 @@ fn simple_rule_specs() -> Vec<(String, Vec<BaseStat>)> {
 fn resistance_regex() -> Option<&'static Regex> {
     static RE: OnceLock<Option<Regex>> = OnceLock::new();
     RE.get_or_init(|| Regex::new(RESISTANCE_PATTERN).ok()).as_ref()
+}
+
+fn dual_resistance_regex() -> Option<&'static Regex> {
+    static RE: OnceLock<Option<Regex>> = OnceLock::new();
+    RE.get_or_init(|| Regex::new(DUAL_RESISTANCE_PATTERN).ok())
+        .as_ref()
+}
+
+fn resistance_stat(name: &str) -> Option<BaseStat> {
+    match name.to_ascii_lowercase().as_str() {
+        "fire" => Some(BaseStat::Fire),
+        "cold" => Some(BaseStat::Cold),
+        "lightning" => Some(BaseStat::Lightning),
+        "chaos" => Some(BaseStat::Chaos),
+        _ => None,
+    }
+}
+
+fn may_affect_pseudo(text: &str) -> bool {
+    let text = text
+        .split_whitespace()
+        .collect::<Vec<_>>()
+        .join(" ")
+        .to_ascii_lowercase();
+    // Trade indexes this global hybrid separately from increased maximum ES.
+    static GLOBAL_DEFENCES: OnceLock<Option<Regex>> = OnceLock::new();
+    if GLOBAL_DEFENCES
+        .get_or_init(|| {
+            Regex::new(
+                r"^[+-]?\d+(?:\.\d+)?% increased global armour, evasion and energy shield$",
+            )
+            .ok()
+        })
+        .as_ref()
+        .is_some_and(|re| re.is_match(&text))
+    {
+        return false;
+    }
+    let energy_shield_modifier = [
+        "increased energy shield",
+        "reduced energy shield",
+        "less energy shield",
+        "more energy shield",
+        "armour and energy shield",
+        "evasion and energy shield",
+        "armour, evasion and energy shield",
+    ]
+    .iter()
+    .any(|needle| text.contains(needle))
+        && !text.contains("energy shield recharge");
+    [
+        "resistance", "maximum life", "maximum mana", "maximum energy shield", "strength",
+        "dexterity", "intelligence", "attribute", "movement speed",
+    ]
+    .iter()
+    .any(|needle| text.contains(needle))
+        || energy_shield_modifier
 }
 
 fn simple_rules() -> &'static [(Regex, Vec<BaseStat>)] {
@@ -154,8 +235,26 @@ impl PseudoConverter {
         matched: &[ModMatch],
         available_stat_ids: Option<&HashSet<String>>,
     ) -> PseudoConversion {
+        Self::convert_with_item(matched, available_stat_ids, None)
+    }
+
+    /// Trade pseudo totals include the whole item, even unselected and unmatched mods.
+    pub fn convert_for_item(
+        matched: &[ModMatch],
+        available_stat_ids: Option<&HashSet<String>>,
+        item: &ParsedItem,
+    ) -> PseudoConversion {
+        Self::convert_with_item(matched, available_stat_ids, Some(item))
+    }
+
+    fn convert_with_item(
+        matched: &[ModMatch],
+        available_stat_ids: Option<&HashSet<String>>,
+        item: Option<&ParsedItem>,
+    ) -> PseudoConversion {
         let mut totals: HashMap<BaseStat, f64> = HashMap::new();
         let mut contributors: HashMap<BaseStat, HashSet<usize>> = HashMap::new();
+        let mut counted: HashMap<(ModType, String), usize> = HashMap::new();
 
         for (index, m) in matched.iter().enumerate() {
             if m.result.confidence < 0.5 {
@@ -170,9 +269,48 @@ impl PseudoConverter {
             let Some((stats, value)) = Self::parse(&m.r#mod) else {
                 continue;
             };
+            *counted
+                .entry((m.r#type, m.r#mod.text.clone()))
+                .or_default() += 1;
             for stat in stats {
                 *totals.entry(stat).or_insert(0.0) += value;
                 contributors.entry(stat).or_default().insert(index);
+            }
+        }
+
+        if let Some(item) = item {
+            let has_local_es = parsed_item_derived(item).energy_shield.is_some();
+            let mods = item.typed_mods().into_iter().chain(
+                item.corrupted_mods
+                    .iter()
+                    .cloned()
+                    .map(|m| (m, ModType::Enchant)),
+            );
+            for (mod_, mod_type) in mods {
+                if let Some(count) = counted.get_mut(&(mod_type, mod_.text.clone())) {
+                    if *count > 0 {
+                        *count -= 1;
+                        continue;
+                    }
+                }
+                let Some((stats, value)) = Self::parse(&mod_) else {
+                    if may_affect_pseudo(&mod_.text) {
+                        // Unknown contributions make pseudo bounds unreliable.
+                        // Keep selected original stat filters instead.
+                        return PseudoConversion {
+                            pseudo_filters: Vec::new(),
+                            consumed_indices: HashSet::new(),
+                            pseudo_ids: Vec::new(),
+                        };
+                    }
+                    continue;
+                };
+                for stat in stats {
+                    // Flat ES on an item with an ES property is local to the item.
+                    if stat != BaseStat::EnergyShield || !has_local_es {
+                        *totals.entry(stat).or_insert(0.0) += value;
+                    }
+                }
             }
         }
 
@@ -183,7 +321,7 @@ impl PseudoConverter {
         };
 
         let mut emit = |id: &str, total: f64, indices: &HashSet<usize>| {
-            if !(total > 0.0) {
+            if !(total > 0.0) || indices.is_empty() {
                 return;
             }
             if let Some(available) = available_stat_ids {
@@ -225,6 +363,16 @@ impl PseudoConverter {
             "pseudo.pseudo_total_energy_shield",
             total(BaseStat::EnergyShield),
             &indices(BaseStat::EnergyShield),
+        );
+        emit(
+            "pseudo.pseudo_increased_energy_shield",
+            total(BaseStat::IncreasedEnergyShield),
+            &indices(BaseStat::IncreasedEnergyShield),
+        );
+        emit(
+            "pseudo.pseudo_increased_movement_speed",
+            total(BaseStat::MovementSpeed),
+            &indices(BaseStat::MovementSpeed),
         );
         emit(
             "pseudo.pseudo_total_strength",
@@ -302,6 +450,8 @@ impl PseudoConverter {
 }
 
 fn parse_stat_text(text: &str, fallback: Option<f64>) -> Option<(Vec<BaseStat>, f64)> {
+    let normalized = text.split_whitespace().collect::<Vec<_>>().join(" ");
+    let text = normalized.as_str();
     let signed_value = |magnitude: f64| {
         if text.starts_with('-') {
             -magnitude
@@ -312,19 +462,25 @@ fn parse_stat_text(text: &str, fallback: Option<f64>) -> Option<(Vec<BaseStat>, 
 
     if let Some(re) = resistance_regex() {
         if let Some(caps) = re.captures(text) {
-            let stat = match caps.get(2)?.as_str().to_lowercase().as_str() {
-                "fire" => BaseStat::Fire,
-                "cold" => BaseStat::Cold,
-                "lightning" => BaseStat::Lightning,
-                "chaos" => BaseStat::Chaos,
-                _ => return None,
-            };
+            let stat = resistance_stat(caps.get(2)?.as_str())?;
             let captured = caps
                 .get(1)
                 .and_then(|m| m.as_str().parse::<f64>().ok())
                 .or(fallback)
                 .unwrap_or(0.0);
             return Some((vec![stat], signed_value(captured)));
+        }
+    }
+
+    if let Some(re) = dual_resistance_regex() {
+        if let Some(caps) = re.captures(text) {
+            let first = resistance_stat(caps.get(2)?.as_str())?;
+            let second = resistance_stat(caps.get(3)?.as_str())?;
+            if first == second {
+                return None;
+            }
+            let value = caps.get(1)?.as_str().parse::<f64>().ok()?;
+            return Some((vec![first, second], signed_value(value)));
         }
     }
 

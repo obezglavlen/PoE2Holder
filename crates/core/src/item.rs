@@ -104,6 +104,45 @@ pub struct ParsedItem {
     pub elemental_damage_max: Option<i32>,
 }
 
+/// Upper bound for prefilled equipment filters, allowing for trade's potential
+/// 20% quality values as well as the item's currently displayed values.
+pub fn trade_equipment_upper_bound(item: &ParsedItem, index: usize, value: f64) -> f64 {
+    let quality = item.quality.unwrap_or(0).max(0) as f64;
+    let factor = 120.0 / (100.0 + quality);
+    let factor = factor.max(1.0);
+    match index {
+        // Total DPS includes elemental damage, which quality does not improve.
+        0 => match parsed_item_derived(item).physical_dps {
+            Some(physical) => value + physical.max(0.0) * (factor - 1.0),
+            None => value * factor,
+        },
+        1 | 3 | 4 | 5 => value * factor,
+        _ => value,
+    }
+}
+
+#[cfg(test)]
+mod trade_quality_tests {
+    use super::*;
+
+    #[test]
+    fn equipment_upper_bound_accounts_for_current_quality_and_physical_dps_only() {
+        let mut item = ParsedItem::new(Rarity::Rare, "Test", "Test");
+        item.physical_dps = Some(100.0);
+        assert!((trade_equipment_upper_bound(&item, 0, 300.0) - 320.0).abs() < 1e-9);
+        for index in [1, 3, 4, 5] {
+            assert!((trade_equipment_upper_bound(&item, index, 100.0) - 120.0).abs() < 1e-9);
+        }
+        for index in [2, 6, 7, 8, 9, 10] {
+            assert_eq!(trade_equipment_upper_bound(&item, index, 100.0), 100.0);
+        }
+        item.quality = Some(10);
+        assert!((trade_equipment_upper_bound(&item, 3, 110.0) - 120.0).abs() < 1e-9);
+        item.quality = Some(40);
+        assert_eq!(trade_equipment_upper_bound(&item, 3, 140.0), 140.0);
+    }
+}
+
 impl ParsedItem {
     pub fn new(rarity: Rarity, name: impl Into<String>, base_type: impl Into<String>) -> Self {
         Self {
@@ -625,6 +664,7 @@ fn parse_properties(item: &mut ParsedItem, lines: &[String]) {
         let parsed_single = || parse_single_value(&value) as i32;
         match lower.as_str() {
             "quality" => item.quality = Some(parsed_single()),
+            _ if lower.starts_with("quality (") => item.quality = Some(parsed_single()),
             "waystone tier" => item.waystone_tier = Some(parsed_single()),
             "area level" => item.waystone_area_level = Some(parsed_single()),
             "monster level" => item.waystone_monster_level = Some(parsed_single()),

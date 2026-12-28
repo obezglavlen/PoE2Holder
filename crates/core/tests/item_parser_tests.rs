@@ -3,6 +3,31 @@ use poe2holder_core::stat_templates::StatTemplates;
 use poe2holder_core::waystone::WaystoneAnalyzer;
 
 #[test]
+fn parses_catalyst_quality_and_keeps_quality_type() {
+    let text = r#"Item Class: Rings
+Rarity: Rare
+Agony Eye
+Iron Ring
+--------
+Quality (Fire Modifiers): +40% (augmented)
+--------
+Item Level: 80
+--------
+Adds 37 to 57 Fire Damage to Attacks"#;
+    let item = ItemParser::parse(text).unwrap();
+    assert_eq!(item.quality, Some(40));
+    assert!(item
+        .properties
+        .iter()
+        .any(|p| p.name == "Quality (Fire Modifiers)"));
+    assert!(item
+        .explicit_mods
+        .iter()
+        .any(|m| m.values == vec![37.0, 57.0]));
+}
+
+
+#[test]
 fn test_parse_rare_body_armour() {
     let text = r#"Rarity: Rare
 Viper Ward

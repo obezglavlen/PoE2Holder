@@ -126,7 +126,8 @@ impl ItemCardData {
                 .map(|(name, values)| (name.as_str(), values.as_slice())),
         );
         let quality = properties.iter().find_map(|(name, values)| {
-            if !name.trim().eq_ignore_ascii_case("quality") {
+            let lower = name.trim().to_ascii_lowercase();
+            if lower != "quality" && !lower.starts_with("quality (") {
                 return None;
             }
             let value = values.first().and_then(|row| row.first())?;
@@ -742,6 +743,16 @@ Explicit Modifiers:
             ]
         );
     }
+
+    #[test]
+    fn fetched_catalyst_quality_is_displayed() {
+        let item = FetchedItem {
+            properties: Some(vec![fetched_property("Quality (Fire Modifiers)", "+40%")]),
+            ..Default::default()
+        };
+        assert_eq!(ItemCardData::from_fetched(&item).quality, Some(40));
+    }
+
 
     #[test]
     fn parsed_card_derives_stats_from_properties_when_fields_are_unset() {

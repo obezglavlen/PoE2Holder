@@ -527,7 +527,7 @@ impl PriceEstimator {
         }
 
         let available = self.mod_matcher.stat_ids();
-        let conversion = PseudoConverter::convert(&matched, Some(&available));
+        let conversion = PseudoConverter::convert_for_item(&matched, Some(&available), item);
 
         // Build explicit AND filters for matched mods not folded into pseudo totals
         let explicit_stat_filters: Vec<StatCondition> = matched
@@ -1548,6 +1548,185 @@ mod tests {
         let group = &relaxed.query.stats.as_ref().unwrap()[0];
         assert_eq!(group.filters.len(), 2);
         assert!(group.filters[1].disabled);
+    }
+
+    #[test]
+    fn mod_search_pseudo_totals_include_unselected_implicit() {
+        let trade = Arc::new(TradeClient::new(test_cache("implicit-trade")));
+        let scout = Arc::new(Poe2ScoutClient::new(test_cache("implicit-scout")));
+        let matcher = Arc::new(ModMatcher::new());
+        matcher.load_stats(&[
+            StatEntry::new(
+                "explicit.all_res",
+                "+#% to all Elemental Resistances",
+                Some("explicit"),
+            ),
+            StatEntry::new(
+                "pseudo.pseudo_total_lightning_resistance",
+                "+#% total to Lightning Resistance",
+                None,
+            ),
+            StatEntry::new(
+                "pseudo.pseudo_total_elemental_resistance",
+                "+#% total Elemental Resistance",
+                None,
+            ),
+        ]);
+        let estimator = PriceEstimator::new(trade, scout, matcher);
+        let mut item = ParsedItem::new(Rarity::Rare, "Test", "Topaz Ring");
+        item.item_class = Some("Rings".to_string());
+        item.implicit_mods.push(Mod {
+            text: "+24% to Lightning Resistance".into(),
+            tier: None,
+            values: vec![24.0],
+        });
+        item.explicit_mods.push(Mod {
+            text: "+14% to all Elemental Resistances".into(),
+            tier: None,
+            values: vec![14.0],
+        });
+        let plan = estimator
+            .build_mod_search_plan(
+                &item,
+                Some(&HashSet::from([1])),
+                &BaseStatFilters::default(),
+            )
+            .unwrap();
+        let filters = &plan.stat_group.filters;
+        let lightning = filters
+            .iter()
+            .find(|f| f.id == "pseudo.pseudo_total_lightning_resistance")
+            .unwrap()
+            .value
+            .as_ref()
+            .unwrap();
+        assert_eq!((lightning.min, lightning.max), (Some(34.0), Some(46.0)));
+        let total = filters
+            .iter()
+            .find(|f| f.id == "pseudo.pseudo_total_elemental_resistance")
+            .unwrap()
+            .value
+            .as_ref()
+            .unwrap();
+        assert_eq!((total.min, total.max), (Some(59.0), Some(80.0)));
+    }
+
+    #[test]
+    fn mod_search_pseudo_totals_include_unselected_explicit() {
+        let trade = Arc::new(TradeClient::new(test_cache("unselected-trade")));
+        let scout = Arc::new(Poe2ScoutClient::new(test_cache("unselected-scout")));
+        let matcher = Arc::new(ModMatcher::new());
+        matcher.load_stats(&[
+            StatEntry::new(
+                "explicit.all_res",
+                "+#% to all Elemental Resistances",
+                Some("explicit"),
+            ),
+            StatEntry::new(
+                "pseudo.pseudo_total_elemental_resistance",
+                "+#% total Elemental Resistance",
+                None,
+            ),
+        ]);
+        let estimator = PriceEstimator::new(trade, scout, matcher);
+        let mut item = ParsedItem::new(Rarity::Rare, "Test", "Topaz Ring");
+        item.explicit_mods = vec![
+            Mod {
+                text: "+14% to all Elemental Resistances".into(),
+                tier: None,
+                values: vec![14.0],
+            },
+            Mod {
+                text: "+30% to Cold Resistance".into(),
+                tier: None,
+                values: vec![30.0],
+            },
+        ];
+        let plan = estimator
+            .build_mod_search_plan(
+                &item,
+                Some(&HashSet::from([0])),
+                &BaseStatFilters::default(),
+            )
+            .unwrap();
+        let range = plan.stat_group.filters[0].value.as_ref().unwrap();
+        assert_eq!((range.min, range.max), (Some(64.0), Some(87.0)));
+    }
+
+    #[test]
+    fn mod_search_converts_movement_speed_to_pseudo() {
+        let trade = Arc::new(TradeClient::new(test_cache("speed-trade")));
+        let scout = Arc::new(Poe2ScoutClient::new(test_cache("speed-scout")));
+        let matcher = Arc::new(ModMatcher::new());
+        matcher.load_stats(&[
+            StatEntry::new(
+                "explicit.stat_2250533757",
+                "#% increased Movement Speed",
+                Some("explicit"),
+            ),
+            StatEntry::new(
+                "pseudo.pseudo_increased_movement_speed",
+                "#% increased Movement Speed",
+                None,
+            ),
+        ]);
+        let estimator = PriceEstimator::new(trade, scout, matcher);
+        let mut item = ParsedItem::new(Rarity::Rare, "Test", "Lattice Sandals");
+        item.explicit_mods.push(Mod {
+            text: "10% increased Movement Speed".into(),
+            tier: None,
+            values: vec![10.0],
+        });
+        let plan = estimator
+            .build_mod_search_plan(&item, None, &BaseStatFilters::default())
+            .unwrap();
+        let filter = &plan.stat_group.filters[0];
+        assert_eq!(filter.id, "pseudo.pseudo_increased_movement_speed");
+        assert_eq!(
+            (
+                filter.value.as_ref().unwrap().min,
+                filter.value.as_ref().unwrap().max
+            ),
+            (Some(9.0), Some(12.0))
+        );
+    }
+
+    #[test]
+    fn ambiguous_unselected_modifier_keeps_selected_explicit_filter() {
+        let trade = Arc::new(TradeClient::new(test_cache("ambiguous-trade")));
+        let scout = Arc::new(Poe2ScoutClient::new(test_cache("ambiguous-scout")));
+        let matcher = Arc::new(ModMatcher::new());
+        matcher.load_stats(&[
+            StatEntry::new("explicit.cold", "+#% to Cold Resistance", Some("explicit")),
+            StatEntry::new(
+                "pseudo.pseudo_total_cold_resistance",
+                "+#% total to Cold Resistance",
+                None,
+            ),
+        ]);
+        let estimator = PriceEstimator::new(trade, scout, matcher);
+        let mut item = ParsedItem::new(Rarity::Rare, "Test", "Ring");
+        item.explicit_mods = vec![
+            Mod {
+                text: "+40% to Cold Resistance".into(),
+                tier: None,
+                values: vec![40.0],
+            },
+            Mod {
+                text: "+10% to Cold Resistance per Socket".into(),
+                tier: None,
+                values: vec![10.0],
+            },
+        ];
+        let plan = estimator
+            .build_mod_search_plan(
+                &item,
+                Some(&HashSet::from([0])),
+                &BaseStatFilters::default(),
+            )
+            .unwrap();
+        assert_eq!(plan.stat_group.filters.len(), 1);
+        assert_eq!(plan.stat_group.filters[0].id, "explicit.cold");
     }
 
     #[test]

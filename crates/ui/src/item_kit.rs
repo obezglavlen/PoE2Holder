@@ -4,7 +4,7 @@
 use std::collections::HashSet;
 
 use dioxus::prelude::*;
-use poe2holder_core::{parsed_item_derived, Mod, ModType, ParsedItem, Rarity};
+use poe2holder_core::{item::trade_equipment_upper_bound, parsed_item_derived, Mod, ModType, ParsedItem, Rarity};
 
 use crate::backend::{BaseStatFilters, RangeFilter};
 use crate::controls::{ButtonKind, PoButton, PoCheckbox};
@@ -145,8 +145,7 @@ impl BaseStatFilter {
         Some(RangeFilter { min: lo, max: hi })
     }
 
-    /// Pre-fill the 11 rows from the parsed item's derived stats (-10% / +10%), leaving
-    /// missing stats blank. Min is `floor(v * 0.9)`, max is `ceil(v * 1.1)`.
+    /// Pre-fill ranges around current stats, allowing for potential 20% quality in trade.
     pub fn hydrated(from: Option<&ParsedItem>) -> Vec<BaseStatFilter> {
         let derived = from.map(parsed_item_derived);
         let stat = |value: Option<i32>| value.map(|v| v as f64);
@@ -170,7 +169,7 @@ impl BaseStatFilter {
                 None => BaseStatFilter::default(),
                 Some(value) => BaseStatFilter {
                     min: ((value * 0.9).floor() as i64).to_string(),
-                    max: ((value * 1.1).ceil() as i64).to_string(),
+                    max: ((from.map_or(value, |item| trade_equipment_upper_bound(item, index, value)) * 1.1).ceil() as i64).to_string(),
                     enabled: true,
                 },
             })
@@ -1013,6 +1012,7 @@ mod tests {
 
         let mut item = ParsedItem::new(Rarity::Rare, "Plate", "Plate");
         item.dps = Some(300.0);
+        item.quality = Some(20);
         item.physical_dps = Some(123.4);
         item.armour = Some(487);
         let rows = BaseStatFilter::hydrated(Some(&item));
@@ -1033,6 +1033,21 @@ mod tests {
         }
         assert!(rows[0].enabled);
     }
+
+    #[test]
+    fn hydrated_rows_include_quality_projection() {
+        let mut item = ParsedItem::new(Rarity::Rare, "Test", "Test");
+        item.armour = Some(1000);
+        item.dps = Some(300.0);
+        item.physical_dps = Some(100.0);
+        item.elemental_dps = Some(200.0);
+        let rows = BaseStatFilter::hydrated(Some(&item));
+        assert_eq!(rows[3].min, "900");
+        assert_eq!(rows[3].max, "1320");
+        assert_eq!(rows[0].max, "352");
+        assert_eq!(rows[2].max, "221");
+    }
+
 
     #[test]
     fn hydrated_rows_cover_crit_aps_ward_block_and_spirit() {

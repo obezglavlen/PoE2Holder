@@ -386,7 +386,7 @@ pub fn make_item_trade_config(
     league: &str,
 ) -> TradeSearchConfig {
     let available: HashSet<String> = stats.iter().map(|entry| entry.id.clone()).collect();
-    let conversion = PseudoConverter::convert(matched, Some(&available));
+    let conversion = PseudoConverter::convert_for_item(matched, Some(&available), item);
     let mut explicit: Vec<StatCondition> = Vec::new();
     for (index, mod_match) in matched.iter().enumerate() {
         if conversion.consumed_indices.contains(&index) || mod_match.result.confidence < 0.5 {
@@ -2574,6 +2574,108 @@ mod tests {
         assert_eq!(config.filter_states["equipment_filters.ar"].min, "50");
         assert_eq!(config.filter_states["equipment_filters.ar"].max, "");
         assert!(!config.filter_states.contains_key("equipment_filters.pdps"));
+    }
+
+    #[test]
+    fn item_trade_config_includes_implicit_in_pseudo_ranges() {
+        let mut ring = item(Rarity::Rare, "Test", "Topaz Ring", Some("Rings"));
+        ring.implicit_mods.push(poe2holder_core::Mod {
+            text: "+24% to Lightning Resistance".into(),
+            tier: None,
+            values: vec![24.0],
+        });
+        let matched = [mod_match(
+            "+14% to all Elemental Resistances",
+            "explicit.all_res",
+            1.0,
+            &[14.0],
+            Some("+#% to all Elemental Resistances"),
+        )];
+        let stats = [stat(
+            "pseudo.pseudo_total_lightning_resistance",
+            "+#% total to Lightning Resistance",
+        )];
+        let config = make_item_trade_config(
+            &ring,
+            &BaseStatFilters::default(),
+            &matched,
+            QueryMode::Similar,
+            &stats,
+            "Standard",
+        );
+        assert_eq!(config.stat_rows.len(), 1);
+        assert_eq!(config.stat_rows[0].min, "34");
+        assert_eq!(config.stat_rows[0].max, "46");
+    }
+
+    #[test]
+    fn item_trade_config_includes_unselected_explicit_in_pseudo_ranges() {
+        let mut ring = item(Rarity::Rare, "Test", "Ring", Some("Rings"));
+        let matched = [mod_match(
+            "+14% to all Elemental Resistances",
+            "explicit.all_res",
+            1.0,
+            &[14.0],
+            Some("+#% to all Elemental Resistances"),
+        )];
+        ring.explicit_mods.push(matched[0].r#mod.clone());
+        ring.explicit_mods.push(poe2holder_core::Mod {
+            text: "+30% to Cold Resistance".into(),
+            tier: None,
+            values: vec![30.0],
+        });
+        let stats = [stat(
+            "pseudo.pseudo_total_elemental_resistance",
+            "+#% total Elemental Resistance",
+        )];
+        let config = make_item_trade_config(
+            &ring,
+            &BaseStatFilters::default(),
+            &matched,
+            QueryMode::Similar,
+            &stats,
+            "Standard",
+        );
+        assert_eq!(config.stat_rows.len(), 1);
+        assert_eq!(config.stat_rows[0].min, "64");
+        assert_eq!(config.stat_rows[0].max, "87");
+    }
+
+    #[test]
+    fn item_trade_config_uses_increased_energy_shield_pseudo() {
+        let mut amulet = item(Rarity::Rare, "Test", "Amber Amulet", Some("Amulets"));
+        let matched = [mod_match(
+            "60% increased maximum Energy Shield",
+            "explicit.stat_2482852589",
+            1.0,
+            &[60.0],
+            Some("#% increased maximum Energy Shield"),
+        )];
+        amulet.explicit_mods.push(matched[0].r#mod.clone());
+        let stats = [stat(
+            "pseudo.pseudo_increased_energy_shield",
+            "#% total increased maximum Energy Shield",
+        )];
+        let config = make_item_trade_config(
+            &amulet,
+            &BaseStatFilters::default(),
+            &matched,
+            QueryMode::Similar,
+            &stats,
+            "Standard",
+        );
+        assert_eq!(config.stat_rows.len(), 1);
+        assert_eq!(
+            config.stat_rows[0].stat.as_ref().unwrap().id,
+            "pseudo.pseudo_increased_energy_shield"
+        );
+        assert_eq!(
+            (
+                config.stat_rows[0].min.as_str(),
+                config.stat_rows[0].max.as_str()
+            ),
+            ("54", "72")
+        );
     }
 
     #[test]

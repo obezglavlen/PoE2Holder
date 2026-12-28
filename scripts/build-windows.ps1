@@ -28,6 +28,13 @@ if ($installers.Count -eq 0) {
 $dist = Join-Path $root "dist"
 New-Item -ItemType Directory -Force -Path $dist | Out-Null
 foreach ($file in $installers) {
-    Copy-Item -LiteralPath $file.FullName -Destination $dist -Force
-    Write-Host "Copied $($file.Name) -> $dist"
+    # GitHub rewrites spaces in release asset names. Use a stable name for both the
+    # installer and its signature so updater manifest URLs match the uploaded asset.
+    $name = $file.Name.Replace(' ', '_')
+    Copy-Item -LiteralPath $file.FullName -Destination (Join-Path $dist $name) -Force
+    $signature = "$($file.FullName).sig"
+    if (Test-Path -LiteralPath $signature) {
+        Copy-Item -LiteralPath $signature -Destination (Join-Path $dist "$name.sig") -Force
+    }
+    Write-Host "Copied $name -> $dist"
 }

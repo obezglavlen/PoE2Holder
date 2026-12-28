@@ -55,6 +55,33 @@ pub fn scroll_visible_panel(app: &AppHandle, amount: f64) {
     }
 }
 
+/// Send a controller action to visible panel controls without moving system focus.
+pub fn navigate_visible_panel(app: &AppHandle, action: &str) {
+    let script = include_str!("controller_navigation.js")
+        .replace("CONTROLLER_ACTION", &format!("\"{action}\""));
+    for label in [PRICE_PANEL, CHECK_PANEL] {
+        #[cfg(target_os = "macos")]
+        let visible = {
+            use tauri_nspanel::ManagerExt;
+            app.get_webview_panel(label)
+                .map(|panel| panel.is_visible())
+                .unwrap_or_else(|_| {
+                    app.get_webview_window(label)
+                        .is_some_and(|window| window.is_visible().unwrap_or(false))
+                })
+        };
+        #[cfg(not(target_os = "macos"))]
+        let visible = app
+            .get_webview_window(label)
+            .is_some_and(|window| window.is_visible().unwrap_or(false));
+        if visible {
+            if let Some(window) = app.get_webview_window(label) {
+                let _ = window.eval(&script);
+            }
+        }
+    }
+}
+
 pub fn panel_is_focused(app: &AppHandle) -> bool {
     [PRICE_PANEL, CHECK_PANEL].iter().any(|label| {
         app.get_webview_window(label)

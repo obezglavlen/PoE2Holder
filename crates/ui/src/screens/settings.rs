@@ -1507,6 +1507,7 @@ fn ControllerSettingsView(backend: BackendHandle) -> Element {
     rsx! {
         SectionRule { title: "Controller Shortcuts" }
         p { class: "settings__note", "Shortcuts work while Path of Exile 2 is focused. Controller buttons are also sent to the game." }
+        p { class: "settings__note", "In floating panels, use the D-pad to select controls, A (Cross) to activate, X (Square) to paste, and Y (Triangle) to search trade. Use the sticks to scroll. Configured shortcuts take priority." }
         p { class: "settings__note", "Select Record, then hold the combination and release a button. Input availability depends on the controller and Steam Input." }
         p { class: "settings__note", "On macOS, controller shortcuts require Accessibility access to identify the focused game window. Auto-copy sends keyboard input and may change controller selection." }
         p { class: "settings__note", if devices().is_empty() { "No controller detected." } else { "Connected: {devices().join(\", \" )}" } }

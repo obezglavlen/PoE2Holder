@@ -455,6 +455,7 @@ pub fn PriceCheckPanel(#[props(default)] backend: BackendHandle) -> Element {
                 PoButton {
                     kind: ButtonKind::Secondary,
                     compact: true,
+                    class: "controller-paste".to_string(),
                     onclick: on_paste,
                     Icon { name: Icons::DocOnClipboard, size: 12 }
                     "Paste"
@@ -653,6 +654,7 @@ pub fn CheckPanel(#[props(default)] backend: BackendHandle) -> Element {
                 PoButton {
                     kind: ButtonKind::Secondary,
                     compact: true,
+                    class: "controller-paste".to_string(),
                     onclick: on_paste,
                     Icon { name: Icons::DocOnClipboard, size: 12 }
                     "Paste"

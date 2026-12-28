@@ -24,6 +24,7 @@ pub struct ControllerStatus {
     recording: Option<Recording>,
     pub devices: Vec<String>,
     pub error: Option<String>,
+    pressed: HashMap<u32, BTreeSet<String>>,
 }
 
 pub type SharedController = Arc<Mutex<ControllerStatus>>;
@@ -48,6 +49,19 @@ fn action(name: &str) -> Option<HotkeyAction> {
         "quickTrade" => Some(HotkeyAction::QuickTrade),
         "itemCheck" => Some(HotkeyAction::ItemCheck),
         "waystoneCheck" => Some(HotkeyAction::WaystoneCheck),
+        _ => None,
+    }
+}
+
+fn navigation_action(input: &str) -> Option<&'static str> {
+    match input {
+        "dpup" => Some("up"),
+        "dpdown" => Some("down"),
+        "dpleft" => Some("left"),
+        "dpright" => Some("right"),
+        "a" => Some("activate"),
+        "x" => Some("paste"),
+        "y" => Some("search"),
         _ => None,
     }
 }
@@ -179,6 +193,12 @@ fn tick(app: &AppHandle) {
                 }
                 Event::GamepadRemoved { which, .. } => {
                     runtime.devices.remove(&which);
+                    backend
+                        .controller
+                        .lock()
+                        .unwrap_or_else(|e| e.into_inner())
+                        .pressed
+                        .remove(&which.raw());
                     runtime.matcher.disconnect(which.raw());
                     runtime.close_matcher.disconnect(which.raw());
                     runtime.triggers.retain(|(id, _), _| *id != which);
@@ -325,6 +345,18 @@ mod tests {
     use super::*;
 
     #[test]
+    fn controller_navigation_maps_standard_buttons() {
+        assert_eq!(navigation_action("dpup"), Some("up"));
+        assert_eq!(navigation_action("dpdown"), Some("down"));
+        assert_eq!(navigation_action("dpleft"), Some("left"));
+        assert_eq!(navigation_action("dpright"), Some("right"));
+        assert_eq!(navigation_action("a"), Some("activate"));
+        assert_eq!(navigation_action("x"), Some("paste"));
+        assert_eq!(navigation_action("y"), Some("search"));
+        assert_eq!(navigation_action("b"), None);
+    }
+
+    #[test]
     fn triggers_have_hysteresis() {
         assert!(!trigger_pressed(false, 15_000));
         assert!(trigger_pressed(false, 17_000));
@@ -401,9 +433,16 @@ fn process(
     input: String,
     down: bool,
 ) {
-    let recording = {
+    let (recording, pressed) = {
         let mut status = backend.controller.lock().unwrap_or_else(|e| e.into_inner());
-        if let Some(rec) = status.recording.as_mut() {
+        let pressed = status.pressed.entry(device).or_default();
+        if down {
+            pressed.insert(input.clone());
+        } else {
+            pressed.remove(&input);
+        }
+        let pressed = pressed.clone();
+        let recording = if let Some(rec) = status.recording.as_mut() {
             if rec.device.is_none() && down {
                 rec.device = Some(device);
             }
@@ -417,7 +456,8 @@ fn process(
             true
         } else {
             false
-        }
+        };
+        (recording, pressed)
     };
     let stored = backend.data.controller_bindings();
     let bindings: Vec<_> = stored
@@ -443,6 +483,19 @@ fn process(
         .is_empty()
     {
         crate::panel::hide_all(app);
+    }
+    // Configured shortcut inputs take precedence over panel navigation.
+    if down
+        && !recording
+        && (game_focused || crate::panel::panel_is_focused(app))
+        && crate::panel::has_visible_panel(app)
+        && !stored
+            .values()
+            .any(|binding| binding.0.contains(&input) && binding.0.is_subset(&pressed))
+    {
+        if let Some(action) = navigation_action(&input) {
+            crate::panel::navigate_visible_panel(app, action);
+        }
     }
     for action in matcher.update(device, &input, down, game_focused, &bindings) {
         crate::panel::handle_hotkey(app, action);

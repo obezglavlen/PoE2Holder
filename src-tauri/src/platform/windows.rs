@@ -7,6 +7,27 @@ use windows_sys::Win32::UI::WindowsAndMessaging::SW_SHOWNORMAL;
 
 use crate::models::DiscoveryResult;
 
+pub fn is_game_focused() -> bool {
+    use windows_sys::Win32::Foundation::CloseHandle;
+    use windows_sys::Win32::System::Threading::{OpenProcess, QueryFullProcessImageNameW, PROCESS_QUERY_LIMITED_INFORMATION};
+    use windows_sys::Win32::UI::WindowsAndMessaging::{GetForegroundWindow, GetWindowThreadProcessId};
+    unsafe {
+        let window = GetForegroundWindow();
+        if window.is_null() { return false; }
+        let mut pid = 0;
+        GetWindowThreadProcessId(window, &mut pid);
+        let process = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, 0, pid);
+        if process.is_null() { return false; }
+        let mut buffer = [0u16; 32768];
+        let mut len = buffer.len() as u32;
+        let ok = QueryFullProcessImageNameW(process, 0, buffer.as_mut_ptr(), &mut len) != 0;
+        CloseHandle(process);
+        if !ok { return false; }
+        let path = String::from_utf16_lossy(&buffer[..len as usize]);
+        path.rsplit(['\\', '/']).next().is_some_and(|name| super::EXECUTABLE_NAMES.iter().any(|expected| name.eq_ignore_ascii_case(expected)))
+    }
+}
+
 /// Windows has no Accessibility trust prompt; synthesized input is governed by UIPI instead.
 pub fn is_accessibility_trusted() -> bool {
     true

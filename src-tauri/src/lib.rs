@@ -2,6 +2,7 @@
 //! documented in `docs/IPC_CONTRACT.md`.
 
 pub mod commands;
+mod controller;
 pub mod convert;
 pub mod models;
 pub mod panel;
@@ -46,6 +47,7 @@ pub struct Backend {
     pub secrets: Arc<dyn SecretStore>,
     pub panels: Mutex<PanelState>,
     pub hotkeys: Mutex<Hotkeys>,
+    pub controller: controller::SharedController,
 }
 
 impl Backend {
@@ -521,6 +523,7 @@ pub fn run() {
                 secrets,
                 panels: Mutex::new(PanelState::default()),
                 hotkeys: Mutex::new(Hotkeys::default()),
+                controller: Arc::new(Mutex::new(controller::ControllerStatus::default())),
             });
 
             // Warm `trade:leagues` once at launch so the league pickers see real leagues.
@@ -537,6 +540,8 @@ pub fn run() {
             macos_panels::setup(app);
 
             setup_tray(app)?;
+
+            controller::start(app.handle());
 
             let handle = app.handle().clone();
             if let Some(backend) = app.try_state::<Backend>() {
@@ -582,6 +587,8 @@ pub fn run() {
             commands::save_poesessid,
             commands::clear_poesessid,
             commands::set_hotkey,
+            commands::set_controller_bindings,
+            commands::record_controller_binding,
             commands::cache_size_bytes,
             commands::clear_cache,
             commands::read_log,

@@ -54,6 +54,8 @@ the UI never touches backend services directly.
 | `save_poesessid` | `{ value }` | `Result<null, string>` | Stores the POESESSID in the OS secret store. Value-free error string. A successful secret-store change stops all live searches and updates the saved flag. A separate settings write failure reports that the account changed but the flag could not be saved. A blank value deletes the entry (and sets `hasPoesessid = false`). |
 | `clear_poesessid` | — | `Result<null, string>` | Deletes the POESESSID (takes no arguments). On success/not-found stops all live searches and saves `hasPoesessid = false`. A settings write failure reports the partial update. |
 | `set_hotkey` | `{ which, key, modifiers }` | `Result<null, string>` | Registers and saves one hotkey. Rejects unsupported shortcuts, conflicts and registration or save failures, keeping the previous binding. `which` ∈ `"priceCheck" \| "quickTrade" \| "itemCheck" \| "waystoneCheck"`; `key` is a single character (e.g. `"d"`); `modifiers` is the Swift `NSEvent.ModifierFlags` bitmask (option `1_048_576`, control `524_288`, command `262_144`, shift `131_072`). |
+| `set_controller_bindings` | `{ bindings }` | `Result<null, string>` | Atomically saves the complete map of action names to nonempty arrays of controller input names. Rejects unknown actions and overlapping combinations, retaining the previous map. |
+| `record_controller_binding` | `{ which }` | `Result<string[], string>` | Records a combination from one connected controller for up to 15 seconds and saves it for the specified action. Actions are `priceCheck`, `quickTrade`, `itemCheck`, `waystoneCheck`, and `closePanel`. Rejects conflicts without replacing the previous binding. |
 | `cache_size_bytes` | — | `u64` | Total size of cache files on disk. |
 | `clear_cache` | — | `null` | Deletes all cached trade/price data (keeps live searches). |
 | `read_log` | — | `string` | Last 200 000 characters of `app.log` (empty string when missing). |
@@ -136,10 +138,13 @@ directly. Core types whose JSON already matches this contract (`ParsedItem`, `Ra
   "autoCopyEnabled": true,
   "autoCopySupported": true,
   "autoUpdateEnabled": true,
-  "appVersion": "1.0.1",
+  "appVersion": "1.0.2",
   "updaterAvailable": true,
   "isWindows": false,
   "hotkeyErrors": {},
+  "controllerBindings": {},
+  "controllerDevices": [],
+  "controllerError": null,
   "accessibilityTrusted": false,
   "hotkey": { "key": "d", "modifiers": 1572864 },
   "quickTradeHotkey": { "key": "s", "modifiers": 1572864 },

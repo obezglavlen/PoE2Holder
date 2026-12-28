@@ -22,6 +22,8 @@ const COMMANDS: &[&str] = &[
     "save_poesessid",
     "clear_poesessid",
     "set_hotkey",
+    "set_controller_bindings",
+    "record_controller_binding",
     "cache_size_bytes",
     "clear_cache",
     "read_log",

@@ -381,6 +381,12 @@
           "markdownDescription": "Enables the read_log command without any pre-configured scope."
         },
         {
+          "description": "Enables the record_controller_binding command without any pre-configured scope.",
+          "type": "string",
+          "const": "allow-record-controller-binding",
+          "markdownDescription": "Enables the record_controller_binding command without any pre-configured scope."
+        },
+        {
           "description": "Enables the rescan_games command without any pre-configured scope.",
           "type": "string",
           "const": "allow-rescan-games",
@@ -427,6 +433,12 @@
           "type": "string",
           "const": "allow-set-auto-update",
           "markdownDescription": "Enables the set_auto_update command without any pre-configured scope."
+        },
+        {
+          "description": "Enables the set_controller_bindings command without any pre-configured scope.",
+          "type": "string",
+          "const": "allow-set-controller-bindings",
+          "markdownDescription": "Enables the set_controller_bindings command without any pre-configured scope."
         },
         {
           "description": "Enables the set_history_currency command without any pre-configured scope.",
@@ -675,6 +687,12 @@
           "markdownDescription": "Denies the read_log command without any pre-configured scope."
         },
         {
+          "description": "Denies the record_controller_binding command without any pre-configured scope.",
+          "type": "string",
+          "const": "deny-record-controller-binding",
+          "markdownDescription": "Denies the record_controller_binding command without any pre-configured scope."
+        },
+        {
           "description": "Denies the rescan_games command without any pre-configured scope.",
           "type": "string",
           "const": "deny-rescan-games",
@@ -721,6 +739,12 @@
           "type": "string",
           "const": "deny-set-auto-update",
           "markdownDescription": "Denies the set_auto_update command without any pre-configured scope."
+        },
+        {
+          "description": "Denies the set_controller_bindings command without any pre-configured scope.",
+          "type": "string",
+          "const": "deny-set-controller-bindings",
+          "markdownDescription": "Denies the set_controller_bindings command without any pre-configured scope."
         },
         {
           "description": "Denies the set_history_currency command without any pre-configured scope.",

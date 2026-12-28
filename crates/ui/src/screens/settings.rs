@@ -1401,6 +1401,8 @@ pub fn HotkeySettingsView(#[props(default)] backend: BackendHandle) -> Element {
                 }
             }
 
+            ControllerSettingsView { backend: backend.clone() }
+
             for (title, message) in errors() {
                 div { class: "settings__error", role: "alert", "{title} — {message}" }
             }
@@ -1442,6 +1444,82 @@ pub fn HotkeySettingsView(#[props(default)] backend: BackendHandle) -> Element {
                     }
                     span { class: "settings__note",
                         if is_windows() { "Auto-copy sends Ctrl+Alt+C to the game before reading the clipboard." } else { "Auto-copy sends Control+Option+Command+C to the game before reading the clipboard." }
+                    }
+                }
+            }
+        }
+    }
+}
+
+#[component]
+fn ControllerSettingsView(backend: BackendHandle) -> Element {
+    use poe2holder_core::controller::ControllerBinding;
+    use std::collections::BTreeMap;
+
+    let mut bindings = use_signal(BTreeMap::<String, ControllerBinding>::new);
+    let mut devices = use_signal(Vec::<String>::new);
+    let mut error = use_signal(|| None::<String>);
+    let mut busy = use_signal(|| false);
+    let refresh_backend = backend.clone();
+    let refresh = EventHandler::new(move |_: ()| {
+        let backend = refresh_backend.clone();
+        spawn(async move {
+            let state = backend.0.app_state().await;
+            bindings.set(state.controller_bindings);
+            devices.set(state.controller_devices);
+            error.set(state.controller_error);
+        });
+    });
+    {
+        let initialized = use_hook(|| Rc::new(Cell::new(false)));
+        use_effect(move || { if !initialized.replace(true) { refresh.call(()); } });
+    }
+    let record_backend = backend.clone();
+    let record = EventHandler::new(move |which: &'static str| {
+        if busy() { return; }
+        busy.set(true);
+        error.set(None);
+        let backend = record_backend.clone();
+        spawn(async move {
+            match backend.0.record_controller_binding(which.to_owned()).await {
+                Ok(binding) => { bindings.write().insert(which.to_owned(), binding); }
+                Err(message) => error.set(Some(message)),
+            }
+            busy.set(false);
+        });
+    });
+    let clear_backend = backend.clone();
+    let clear = EventHandler::new(move |which: &'static str| {
+        if busy() { return; }
+        busy.set(true);
+        let mut next = bindings();
+        next.remove(which);
+        let backend = clear_backend.clone();
+        spawn(async move {
+            match backend.0.set_controller_bindings(next.clone()).await {
+                Ok(()) => { bindings.set(next); error.set(None); }
+                Err(message) => error.set(Some(message)),
+            }
+            busy.set(false);
+        });
+    });
+    let actions = [("priceCheck", "Price Check"), ("quickTrade", "Quick Trade Search"), ("itemCheck", "Item Check"), ("waystoneCheck", "Waystone Check"), ("closePanel", "Close Floating Panel")];
+    rsx! {
+        SectionRule { title: "Controller Shortcuts" }
+        p { class: "settings__note", "Shortcuts work while Path of Exile 2 is focused. Controller buttons are also sent to the game." }
+        p { class: "settings__note", "Select Record, then hold the combination and release a button. Input availability depends on the controller and Steam Input." }
+        p { class: "settings__note", "On macOS, controller shortcuts require Accessibility access to identify the focused game window. Auto-copy sends keyboard input and may change controller selection." }
+        p { class: "settings__note", if devices().is_empty() { "No controller detected." } else { "Connected: {devices().join(\", \" )}" } }
+        button { r#type: "button", disabled: busy(), onclick: move |_| refresh.call(()), "Refresh controllers" }
+        if let Some(message) = error() { div { class: "settings__error", role: "alert", "{message}" } }
+        for (which, title) in actions {
+            div { class: "po-panel settings__panel",
+                div { class: "hotkey-editor",
+                    span { class: "hotkey-editor__title", "{title}" }
+                    span { class: "hotkey-editor__display", "{bindings().get(which).map(|binding| binding.0.iter().cloned().collect::<Vec<_>>().join(\" + \" )).unwrap_or_else(|| \"Not set\".to_owned())}" }
+                    div { class: "hotkey-editor__controls",
+                        button { r#type: "button", disabled: busy(), onclick: move |_| record.call(which), if busy() { "Waiting…" } else { "Record" } }
+                        button { r#type: "button", disabled: busy() || !bindings().contains_key(which), onclick: move |_| clear.call(which), "Clear" }
                     }
                 }
             }

@@ -22,6 +22,8 @@ and all domain logic in plain Rust. The original Swift app is preserved on the `
 - **Waystones** — pasted waystone analysis with tier/area/quantity/rarity badges and
   severity-rated risk flags.
 - **Craft** — recipe-matched craft checklists with step progress and cost estimate.
+- **Automatic updates** — release builds check for signed updates when the app starts. Releases
+  must be reachable without GitHub authentication; see the release notes below.
 
 ## Layout
 
@@ -46,7 +48,7 @@ Prerequisites (full details in [`docs/BUILDING.md`](docs/BUILDING.md)):
 ```sh
 rustup target add wasm32-unknown-unknown
 cargo install dioxus-cli --locked --version 0.7.10   # must match the `dioxus` crate in Cargo.lock
-cargo install tauri-cli --locked
+cargo install tauri-cli --locked --version 2.13.1
 ```
 
 The frontend is built with `dx build --release --platform web` in `crates/ui`, which writes to
@@ -78,10 +80,23 @@ Local build (PowerShell, from the repo root, after the prerequisites above):
 pwsh scripts/build-windows.ps1
 ```
 
-CI: `.github/workflows/build-windows.yml` builds the NSIS installer on `windows-latest` for each
-published GitHub Release, attaches it to the release (`PoE2.Holder_<version>_x64-setup.exe`) and
+CI: `.github/workflows/build-macos.yml` builds the NSIS installer on `windows-latest` for each
+published GitHub Release, attaches it to the release (`PoE2_Holder_<version>_x64-setup.exe`) and
 uploads it as the `poe2holder-windows` artifact. The Windows build is produced by CI; it has not
 been run locally here.
+
+## Releases and updates
+
+The release workflow publishes signed macOS and Windows update packages and `latest.json` after
+all platform builds succeed. An update-enabled installation checks the latest release at startup
+and installs a newer signed version before restarting. Quit from the tray menu and reopen the app
+to run another check; closing the window only hides it. Builds without the configured updater
+public key skip the check.
+
+The updater currently points to this repository's GitHub Releases. While the repository is private,
+installed apps cannot download the manifest or update packages without authentication, so updates
+must be installed manually. See [`docs/BUILDING.md`](docs/BUILDING.md) for signing and release
+configuration.
 
 ## Secret storage
 

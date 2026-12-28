@@ -930,6 +930,140 @@ pub fn GameSettingsView(#[props(default)] backend: BackendHandle) -> Element {
                     }
                 }
             }
+
+            UpdateSettings { backend: backend.clone() }
+        }
+    }
+}
+
+#[component]
+fn UpdateSettings(backend: BackendHandle) -> Element {
+    let mut version = use_signal(String::new);
+    let mut enabled = use_signal(|| true);
+    let mut available = use_signal(|| false);
+    let mut loaded = use_signal(|| false);
+    let mut busy = use_signal(|| false);
+    let mut saving = use_signal(|| false);
+    let mut update_version = use_signal(|| None::<String>);
+    let mut status = use_signal(|| None::<String>);
+
+    {
+        let initialized = use_hook(|| Rc::new(Cell::new(false)));
+        let backend = backend.clone();
+        use_effect(move || {
+            if initialized.replace(true) {
+                return;
+            }
+            let backend = backend.clone();
+            spawn(async move {
+                let state = backend.0.app_state().await;
+                version.set(state.app_version);
+                enabled.set(state.auto_update_enabled);
+                available.set(state.updater_available);
+                loaded.set(true);
+            });
+        });
+    }
+
+    let toggle_backend = backend.clone();
+    let on_toggle = move |_| {
+        let backend = toggle_backend.clone();
+        let next = !enabled();
+        saving.set(true);
+        status.set(None);
+        spawn(async move {
+            match backend.0.set_auto_update(next).await {
+                Ok(()) => enabled.set(next),
+                Err(error) => status.set(Some(error)),
+            }
+            saving.set(false);
+        });
+    };
+
+    let check_backend = backend.clone();
+    let on_check = move |_| {
+        let backend = check_backend.clone();
+        busy.set(true);
+        update_version.set(None);
+        status.set(Some("Checking for updates...".to_string()));
+        spawn(async move {
+            match backend.0.check_updates().await {
+                Ok(Some(version)) => {
+                    status.set(Some(format!("Version {version} is available.")));
+                    update_version.set(Some(version));
+                }
+                Ok(None) => status.set(Some("You're up to date.".to_string())),
+                Err(error) => status.set(Some(error)),
+            }
+            busy.set(false);
+        });
+    };
+
+    let install_backend = backend.clone();
+    let on_install = move |_| {
+        let Some(version) = update_version() else {
+            return;
+        };
+        let backend = install_backend.clone();
+        busy.set(true);
+        status.set(Some("Installing update...".to_string()));
+        spawn(async move {
+            if let Err(error) = backend.0.install_update(version).await {
+                status.set(Some(error));
+                update_version.set(None);
+            }
+            busy.set(false);
+        });
+    };
+
+    let switch_class = if enabled() {
+        "settings__switch settings__switch--on"
+    } else {
+        "settings__switch"
+    };
+
+    rsx! {
+        SectionRule { title: "Updates" }
+        div { class: "po-panel settings__panel",
+            div { class: "settings__row",
+                span { class: "settings__row-label", "Version" }
+                span { class: "settings__status", if loaded() { "{version}" } else { "Loading..." } }
+            }
+            button {
+                r#type: "button",
+                class: "settings__switch-row",
+                role: "checkbox",
+                "aria-checked": if enabled() { "true" } else { "false" },
+                "aria-label": "Auto-update",
+                disabled: !loaded() || saving() || !available(),
+                onclick: on_toggle,
+                span { "Auto-update" }
+                span { class: "{switch_class}", "aria-hidden": "true",
+                    span { class: "settings__switch-knob" }
+                }
+            }
+            div { class: "settings__actions",
+                PoButton {
+                    kind: ButtonKind::Secondary,
+                    disabled: !loaded() || !available() || busy(),
+                    onclick: on_check,
+                    "Check for updates"
+                }
+                if update_version().is_some() {
+                    PoButton {
+                        kind: ButtonKind::Secondary,
+                        disabled: busy(),
+                        onclick: on_install,
+                        "Install and restart"
+                    }
+                }
+            }
+            if loaded() && !available() {
+                span { class: "settings__note", "Updates are unavailable in this build." }
+            }
+            if let Some(message) = status() {
+                span { class: "settings__note", role: "status", "aria-live": "polite", "{message}" }
+            }
         }
     }
 }

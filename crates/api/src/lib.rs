@@ -25,6 +25,9 @@ pub struct AppState {
     pub leagues: Vec<String>,
     pub auto_copy_enabled: bool,
     pub auto_copy_supported: bool,
+    pub auto_update_enabled: bool,
+    pub app_version: String,
+    pub updater_available: bool,
     pub is_windows: bool,
     pub hotkey_errors: HashMap<String, String>,
     pub accessibility_trusted: bool,
@@ -49,6 +52,9 @@ impl Default for AppState {
             leagues: vec!["Standard".to_string(), "Hardcore".to_string()],
             auto_copy_enabled: true,
             auto_copy_supported: true,
+            auto_update_enabled: true,
+            app_version: env!("CARGO_PKG_VERSION").to_string(),
+            updater_available: false,
             is_windows: cfg!(target_os = "windows"),
             hotkey_errors: HashMap::new(),
             accessibility_trusted: false,
@@ -667,6 +673,9 @@ mod tests {
             "gamePath",
             "autoCopyEnabled",
             "autoCopySupported",
+            "autoUpdateEnabled",
+            "appVersion",
+            "updaterAvailable",
             "isWindows",
             "hotkeyErrors",
             "accessibilityTrusted",
@@ -681,6 +690,14 @@ mod tests {
         }
         assert_eq!(value["hotkey"]["key"], "d");
         assert_eq!(value["quickTradeHotkey"]["key"], "s");
+    }
+
+    #[test]
+    fn older_app_state_defaults_update_fields() {
+        let state: AppState = serde_json::from_str(r#"{"league":"Hardcore"}"#).unwrap();
+        assert!(state.auto_update_enabled);
+        assert!(!state.updater_available);
+        assert_eq!(state.app_version, env!("CARGO_PKG_VERSION"));
     }
 
     #[test]

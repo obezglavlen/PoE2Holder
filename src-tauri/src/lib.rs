@@ -6,6 +6,7 @@ pub mod convert;
 pub mod models;
 pub mod panel;
 pub mod platform;
+mod updater;
 
 use std::collections::HashMap;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -462,37 +463,6 @@ mod macos_panels {
     }
 }
 
-// Updates are signed by the release key embedded at build time. Development builds
-// without a configured key do not contact the release server.
-fn spawn_update_check(app: AppHandle) {
-    #[cfg(all(not(debug_assertions), any(target_os = "macos", target_os = "windows")))]
-    if let Some(key) = option_env!("POE2HOLDER_UPDATER_PUBLIC_KEY").filter(|key| !key.is_empty()) {
-        use tauri_plugin_updater::UpdaterExt;
-        tauri::async_runtime::spawn(async move {
-            let result = async {
-                let endpoint = "https://github.com/obezglavlen/PoE2Holder/releases/latest/download/latest.json"
-                    .parse().expect("valid updater endpoint");
-                let updater = app.updater_builder()
-                    .pubkey(key)
-                    .endpoints(vec![endpoint])?
-                    .timeout(Duration::from_secs(30))
-                    .build()?;
-                if let Some(update) = updater.check().await? {
-                    log(&format!("Installing update {}", update.version));
-                    update.download_and_install(|_, _| {}, || {}).await?;
-                    app.restart();
-                }
-                Ok::<(), tauri_plugin_updater::Error>(())
-            }.await;
-            if let Err(error) = result {
-                log(&format!("Update check or installation failed: {error}"));
-            }
-        });
-    }
-    #[cfg(any(debug_assertions, not(any(target_os = "macos", target_os = "windows"))))]
-    let _ = app;
-}
-
 // MARK: - Entry point
 
 pub fn run() {
@@ -577,7 +547,7 @@ pub fn run() {
                 }
             }
             spawn_live_search_poller(handle.clone());
-            spawn_update_check(handle);
+            updater::spawn_automatic_check(handle);
 
             Ok(())
         })
@@ -594,6 +564,9 @@ pub fn run() {
             commands::app_state,
             commands::set_league,
             commands::set_auto_copy,
+            commands::set_auto_update,
+            commands::check_updates,
+            commands::install_update,
             commands::check_accessibility,
             commands::open_accessibility_settings,
             commands::open_external,

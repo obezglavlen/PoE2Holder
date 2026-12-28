@@ -120,13 +120,13 @@ CLI archives and verifies their SHA-256 hashes; other runners compile the pinned
 
 ## Automatic updates
 
-Release builds check the latest GitHub release at startup, download a newer signed update,
-install it and restart the app. A failed check or install is logged and does not prevent startup.
-Development and local builds without an updater public key skip the check.
+By default, release builds check the latest GitHub release at startup, download a newer signed
+update, install it and restart the app. Settings → Game can disable automatic updates and check
+for and install an update manually. A failed startup check or install is logged and does not
+prevent startup. Development and local builds without an updater public key cannot check for updates.
 The configured GitHub Releases endpoint must be reachable without authentication by installed
-apps. While this repository is private, downloads from that endpoint return 404 and users must
-install releases manually. Changing the endpoint requires shipping a new app build; previously
-installed versions need a manual update to use it.
+apps. Changing the endpoint requires shipping a new app build; previously installed versions need
+a manual update to use it.
 
 Before publishing an update-enabled release, generate a Tauri updater signing key with
 `cargo tauri signer generate` and keep the private key and its password in a secure backup.

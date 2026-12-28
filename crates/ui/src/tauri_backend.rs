@@ -126,6 +126,18 @@ impl Backend for TauriBackend {
         Box::pin(async move { invoke("set_auto_copy", json!({ "enabled": enabled })).await })
     }
 
+    fn set_auto_update(&self, enabled: bool) -> BackendFuture<Result<(), String>> {
+        Box::pin(async move { invoke("set_auto_update", json!({ "enabled": enabled })).await })
+    }
+
+    fn check_updates(&self) -> BackendFuture<Result<Option<String>, String>> {
+        Box::pin(async { invoke("check_updates", json!({})).await })
+    }
+
+    fn install_update(&self, version: String) -> BackendFuture<Result<(), String>> {
+        Box::pin(async move { invoke("install_update", json!({ "version": version })).await })
+    }
+
     fn check_accessibility(&self) -> BackendFuture<bool> {
         Box::pin(async { invoke("check_accessibility", json!({})).await.unwrap_or(false) })
     }

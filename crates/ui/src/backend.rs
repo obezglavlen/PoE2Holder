@@ -117,6 +117,9 @@ pub trait Backend {
     fn craft_cost(&self, recipe_id: String, league: String) -> BackendFuture<CraftCostEstimate>;
     // Settings / onboarding / system (frozen contract in docs/IPC_CONTRACT.md).
     fn set_auto_copy(&self, enabled: bool) -> BackendFuture<Result<(), String>>;
+    fn set_auto_update(&self, enabled: bool) -> BackendFuture<Result<(), String>>;
+    fn check_updates(&self) -> BackendFuture<Result<Option<String>, String>>;
+    fn install_update(&self, version: String) -> BackendFuture<Result<(), String>>;
     fn check_accessibility(&self) -> BackendFuture<bool>;
     fn open_accessibility_settings(&self) -> BackendFuture<()>;
     fn open_external(&self, url: String) -> BackendFuture<()>;
@@ -427,6 +430,19 @@ impl Backend for MockBackend {
         }
         state.auto_copy_enabled = enabled;
         Box::pin(async { Ok(()) })
+    }
+
+    fn set_auto_update(&self, enabled: bool) -> BackendFuture<Result<(), String>> {
+        self.state.borrow_mut().auto_update_enabled = enabled;
+        Box::pin(async { Ok(()) })
+    }
+
+    fn check_updates(&self) -> BackendFuture<Result<Option<String>, String>> {
+        Box::pin(async { Err("Updates are unavailable in this build.".to_string()) })
+    }
+
+    fn install_update(&self, _version: String) -> BackendFuture<Result<(), String>> {
+        Box::pin(async { Err("Updates are unavailable in this build.".to_string()) })
     }
 
     fn check_accessibility(&self) -> BackendFuture<bool> {
@@ -1113,6 +1129,15 @@ mod tests {
                 return value;
             }
         }
+    }
+
+    #[test]
+    fn mock_update_setting_is_reflected_in_app_state() {
+        let backend = MockBackend::new();
+        assert!(block_on(backend.app_state()).auto_update_enabled);
+        block_on(backend.set_auto_update(false)).unwrap();
+        assert!(!block_on(backend.app_state()).auto_update_enabled);
+        assert!(block_on(backend.check_updates()).is_err());
     }
 
     #[test]

@@ -40,6 +40,8 @@ struct Settings {
     is_setup_complete: bool,
     #[serde(rename = "autoCopyEnabled")]
     auto_copy_enabled: bool,
+    #[serde(rename = "autoUpdateEnabled")]
+    auto_update_enabled: bool,
     #[serde(rename = "priceHistoryCurrency")]
     price_history_currency: String,
     #[serde(rename = "hasPoesessid")]
@@ -63,6 +65,7 @@ impl Default for Settings {
             waystone_check_hotkey_modifiers: 0,
             is_setup_complete: false,
             auto_copy_enabled: true,
+            auto_update_enabled: true,
             price_history_currency: "divine".into(),
             has_poesessid: false,
         }
@@ -205,6 +208,14 @@ impl DataStore {
         self.update(|s| s.auto_copy_enabled = value)
     }
 
+    pub fn auto_update_enabled(&self) -> bool {
+        self.read(|s| s.auto_update_enabled)
+    }
+
+    pub fn set_auto_update_enabled(&self, value: bool) -> Result<(), String> {
+        self.update(|s| s.auto_update_enabled = value)
+    }
+
     /// Non-secret flag: whether a POESESSID was saved, so Settings never reads the secret store.
     pub fn has_poesessid(&self) -> bool {
         self.read(|s| s.has_poesessid)
@@ -341,6 +352,25 @@ mod tests {
         std::env::temp_dir()
             .join(uuid::Uuid::new_v4().to_string())
             .join("settings.json")
+    }
+
+    #[test]
+    fn auto_update_defaults_on_and_persists_changes() {
+        let path = settings_path();
+        let store = DataStore::open(path.clone());
+        assert!(store.auto_update_enabled());
+        store.set_auto_update_enabled(false).unwrap();
+        assert!(!DataStore::open(path.clone()).auto_update_enabled());
+        fs::remove_dir_all(path.parent().unwrap()).unwrap();
+    }
+
+    #[test]
+    fn legacy_settings_default_auto_update_on() {
+        let path = settings_path();
+        fs::create_dir_all(path.parent().unwrap()).unwrap();
+        fs::write(&path, br#"{"league":"Hardcore"}"#).unwrap();
+        assert!(DataStore::open(path.clone()).auto_update_enabled());
+        fs::remove_dir_all(path.parent().unwrap()).unwrap();
     }
 
     #[test]

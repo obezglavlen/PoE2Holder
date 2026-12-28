@@ -39,6 +39,9 @@ pub fn app_state(backend: State<'_, Backend>) -> AppState {
         leagues: backend.leagues(),
         auto_copy_enabled: data.auto_copy_enabled(),
         auto_copy_supported: cfg!(any(target_os = "macos", target_os = "windows")),
+        auto_update_enabled: data.auto_update_enabled(),
+        app_version: env!("CARGO_PKG_VERSION").to_string(),
+        updater_available: crate::updater::available(),
         is_windows: cfg!(target_os = "windows"),
         hotkey_errors: backend
             .hotkeys
@@ -65,6 +68,21 @@ pub fn set_league(league: String, backend: State<'_, Backend>) -> Result<(), Str
 #[tauri::command(async)]
 pub fn set_auto_copy(enabled: bool, backend: State<'_, Backend>) -> Result<(), String> {
     backend.data.set_auto_copy_enabled(enabled)
+}
+
+#[tauri::command(async)]
+pub fn set_auto_update(enabled: bool, backend: State<'_, Backend>) -> Result<(), String> {
+    backend.data.set_auto_update_enabled(enabled)
+}
+
+#[tauri::command]
+pub async fn check_updates(app: AppHandle) -> Result<Option<String>, String> {
+    crate::updater::check(app).await
+}
+
+#[tauri::command]
+pub async fn install_update(app: AppHandle, version: String) -> Result<(), String> {
+    crate::updater::install(app, version).await
 }
 
 #[tauri::command(async)]

@@ -88,14 +88,10 @@ been run locally here.
 ## Releases and updates
 
 The release workflow publishes signed macOS and Windows update packages and `latest.json` after
-all platform builds succeed. An update-enabled installation checks the latest release at startup
-and installs a newer signed version before restarting. Quit from the tray menu and reopen the app
-to run another check; closing the window only hides it. Builds without the configured updater
-public key skip the check.
-
-The updater currently points to this repository's GitHub Releases. While the repository is private,
-installed apps cannot download the manifest or update packages without authentication, so updates
-must be installed manually. See [`docs/BUILDING.md`](docs/BUILDING.md) for signing and release
+all platform builds succeed. Settings → Game displays the installed version, controls automatic
+updates, and can check for and install updates manually. Automatic updates check at startup and
+install a newer signed version before restarting. Builds without the configured updater public key
+cannot check for updates. See [`docs/BUILDING.md`](docs/BUILDING.md) for signing and release
 configuration.
 
 ## Secret storage

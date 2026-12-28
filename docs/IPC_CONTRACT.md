@@ -36,6 +36,9 @@ the UI never touches backend services directly.
 | `app_state` | — | `AppState` | Snapshot for UI mount. Optional `settingsWarning` reports a settings load or recovery failure. `leagues` comes from the trade league cache or the `Standard`/`Hardcore` fallback (current league first if missing). |
 | `set_league` | `{ league }` | `Result<null, string>` | Persists the league. |
 | `set_auto_copy` | `{ enabled }` | `Result<null, string>` | Persists the auto-copy toggle. Rejects unsupported or unsuccessful changes. |
+| `set_auto_update` | `{ enabled }` | `Result<null, string>` | Persists whether updates are checked and installed automatically at startup. |
+| `check_updates` | — | `Result<string \| null, string>` | Checks the configured signed update endpoint; returns a newer version or null. Works independently of the auto-update setting. |
+| `install_update` | `{ version }` | `Result<null, string>` | Rechecks that the selected version is still current, verifies its signature, installs it, and restarts. |
 | `check_accessibility` | — | `bool` | macOS `AXIsProcessTrusted()`; `true` on Windows. |
 | `open_accessibility_settings` | — | `null` | Opens the macOS Accessibility privacy pane (no-op elsewhere). |
 | `open_external` | `{ url }` | `null` | Opens an **https** URL in the default browser. Non-`https://` URLs are rejected (logged, not opened). |
@@ -132,6 +135,9 @@ directly. Core types whose JSON already matches this contract (`ParsedItem`, `Ra
   "leagues": ["Standard", "Hardcore"],
   "autoCopyEnabled": true,
   "autoCopySupported": true,
+  "autoUpdateEnabled": true,
+  "appVersion": "1.0.1",
+  "updaterAvailable": true,
   "isWindows": false,
   "hotkeyErrors": {},
   "accessibilityTrusted": false,
@@ -146,6 +152,8 @@ directly. Core types whose JSON already matches this contract (`ParsedItem`, `Ra
 ```
 
 - `hotkeyErrors` maps action labels to startup registration errors.
+- `autoUpdateEnabled` defaults to true for existing settings; `updaterAvailable` is false when the
+  platform or build does not support signed updates. `appVersion` is the installed app version.
 - `hotkey` objects are `HotkeySettings` from `poe2holder-core`: `{ key: string, modifiers: i64 }`.
   Defaults: price check `d`, quick trade `s`, item check `c`, waystone check `w`, each with
   modifiers `1_048_576 | 524_288` (option + control; on Windows treat the same bitmask as

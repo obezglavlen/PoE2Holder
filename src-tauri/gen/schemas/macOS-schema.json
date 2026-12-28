@@ -195,6 +195,12 @@
           "markdownDescription": "Enables the check_accessibility command without any pre-configured scope."
         },
         {
+          "description": "Enables the check_updates command without any pre-configured scope.",
+          "type": "string",
+          "const": "allow-check-updates",
+          "markdownDescription": "Enables the check_updates command without any pre-configured scope."
+        },
+        {
           "description": "Enables the clear_cache command without any pre-configured scope.",
           "type": "string",
           "const": "allow-clear-cache",
@@ -247,6 +253,12 @@
           "type": "string",
           "const": "allow-has-poesessid",
           "markdownDescription": "Enables the has_poesessid command without any pre-configured scope."
+        },
+        {
+          "description": "Enables the install_update command without any pre-configured scope.",
+          "type": "string",
+          "const": "allow-install-update",
+          "markdownDescription": "Enables the install_update command without any pre-configured scope."
         },
         {
           "description": "Enables the listing_trade_url command without any pre-configured scope.",
@@ -411,6 +423,12 @@
           "markdownDescription": "Enables the set_auto_copy command without any pre-configured scope."
         },
         {
+          "description": "Enables the set_auto_update command without any pre-configured scope.",
+          "type": "string",
+          "const": "allow-set-auto-update",
+          "markdownDescription": "Enables the set_auto_update command without any pre-configured scope."
+        },
+        {
           "description": "Enables the set_history_currency command without any pre-configured scope.",
           "type": "string",
           "const": "allow-set-history-currency",
@@ -471,6 +489,12 @@
           "markdownDescription": "Denies the check_accessibility command without any pre-configured scope."
         },
         {
+          "description": "Denies the check_updates command without any pre-configured scope.",
+          "type": "string",
+          "const": "deny-check-updates",
+          "markdownDescription": "Denies the check_updates command without any pre-configured scope."
+        },
+        {
           "description": "Denies the clear_cache command without any pre-configured scope.",
           "type": "string",
           "const": "deny-clear-cache",
@@ -523,6 +547,12 @@
           "type": "string",
           "const": "deny-has-poesessid",
           "markdownDescription": "Denies the has_poesessid command without any pre-configured scope."
+        },
+        {
+          "description": "Denies the install_update command without any pre-configured scope.",
+          "type": "string",
+          "const": "deny-install-update",
+          "markdownDescription": "Denies the install_update command without any pre-configured scope."
         },
         {
           "description": "Denies the listing_trade_url command without any pre-configured scope.",
@@ -685,6 +715,12 @@
           "type": "string",
           "const": "deny-set-auto-copy",
           "markdownDescription": "Denies the set_auto_copy command without any pre-configured scope."
+        },
+        {
+          "description": "Denies the set_auto_update command without any pre-configured scope.",
+          "type": "string",
+          "const": "deny-set-auto-update",
+          "markdownDescription": "Denies the set_auto_update command without any pre-configured scope."
         },
         {
           "description": "Denies the set_history_currency command without any pre-configured scope.",
@@ -3007,6 +3043,60 @@
           "type": "string",
           "const": "global-shortcut:deny-unregister-all",
           "markdownDescription": "Denies the unregister_all command without any pre-configured scope."
+        },
+        {
+          "description": "This permission set configures which kind of\nupdater functions are exposed to the frontend.\n\n#### Granted Permissions\n\nThe full workflow from checking for updates to installing them\nis enabled.\n\n\n#### This default permission set includes:\n\n- `allow-check`\n- `allow-download`\n- `allow-install`\n- `allow-download-and-install`",
+          "type": "string",
+          "const": "updater:default",
+          "markdownDescription": "This permission set configures which kind of\nupdater functions are exposed to the frontend.\n\n#### Granted Permissions\n\nThe full workflow from checking for updates to installing them\nis enabled.\n\n\n#### This default permission set includes:\n\n- `allow-check`\n- `allow-download`\n- `allow-install`\n- `allow-download-and-install`"
+        },
+        {
+          "description": "Enables the check command without any pre-configured scope.",
+          "type": "string",
+          "const": "updater:allow-check",
+          "markdownDescription": "Enables the check command without any pre-configured scope."
+        },
+        {
+          "description": "Enables the download command without any pre-configured scope.",
+          "type": "string",
+          "const": "updater:allow-download",
+          "markdownDescription": "Enables the download command without any pre-configured scope."
+        },
+        {
+          "description": "Enables the download_and_install command without any pre-configured scope.",
+          "type": "string",
+          "const": "updater:allow-download-and-install",
+          "markdownDescription": "Enables the download_and_install command without any pre-configured scope."
+        },
+        {
+          "description": "Enables the install command without any pre-configured scope.",
+          "type": "string",
+          "const": "updater:allow-install",
+          "markdownDescription": "Enables the install command without any pre-configured scope."
+        },
+        {
+          "description": "Denies the check command without any pre-configured scope.",
+          "type": "string",
+          "const": "updater:deny-check",
+          "markdownDescription": "Denies the check command without any pre-configured scope."
+        },
+        {
+          "description": "Denies the download command without any pre-configured scope.",
+          "type": "string",
+          "const": "updater:deny-download",
+          "markdownDescription": "Denies the download command without any pre-configured scope."
+        },
+        {
+          "description": "Denies the download_and_install command without any pre-configured scope.",
+          "type": "string",
+          "const": "updater:deny-download-and-install",
+          "markdownDescription": "Denies the download_and_install command without any pre-configured scope."
+        },
+        {
+          "description": "Denies the install command without any pre-configured scope.",
+          "type": "string",
+          "const": "updater:deny-install",
+          "markdownDescription": "Denies the install command without any pre-configured scope."
         }
       ]
     },

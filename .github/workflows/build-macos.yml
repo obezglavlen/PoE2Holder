@@ -10,7 +10,7 @@ permissions:
 
 jobs:
   build-macos:
-    runs-on: [self-hosted, macOS, ARM64, poe2holder-macos]
+    runs-on: macos-latest
     strategy:
       fail-fast: false
       matrix:
@@ -25,11 +25,6 @@ jobs:
       TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
     steps:
       - uses: actions/checkout@v4
-
-      - name: Isolate build CLI installation
-        run: |
-          echo "CARGO_HOME=$RUNNER_TEMP/poe2holder-cargo" >> "$GITHUB_ENV"
-          echo "$RUNNER_TEMP/poe2holder-cargo/bin" >> "$GITHUB_PATH"
 
       - name: Check updater signing configuration
         run: test -n "$POE2HOLDER_UPDATER_PUBLIC_KEY" && test -n "$TAURI_SIGNING_PRIVATE_KEY"
@@ -53,9 +48,9 @@ jobs:
         uses: actions/cache@v4
         with:
           path: |
-            ${{ env.CARGO_HOME }}/bin/dx
-            ${{ env.CARGO_HOME }}/bin/cargo-tauri
-          key: cli-v2-isolated-${{ runner.os }}-${{ runner.arch }}-dioxus-0.7.10-tauri-2.13.1
+            ~/.cargo/bin/dx
+            ~/.cargo/bin/cargo-tauri
+          key: cli-v1-${{ runner.os }}-${{ runner.arch }}-dioxus-0.7.10-tauri-2.13.1
 
       - name: Install dioxus-cli
         if: steps.cli-cache.outputs.cache-hit != 'true'

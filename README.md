@@ -6,6 +6,16 @@ price check, item info, waystone analysis, trade search, live search and craft c
 This is the Rust port of the original SwiftUI app: a Tauri 2 shell with a Dioxus 0.7 (WASM) UI
 and all domain logic in plain Rust. The original Swift app is preserved on the `swift` branch.
 
+## Screenshots
+
+| Price Check | Trade Search |
+| --- | --- |
+| ![Price check showing item modifiers and a median price](docs/screenshots/price-check.png) | ![Trade search results with item stats and modifier tiers](docs/screenshots/trade.png) |
+
+| Waystones | Live Search |
+| --- | --- |
+| ![Waystone analysis with risk warnings and modifiers](docs/screenshots/waystones.png) | ![Live search showing a saved search and an item listing](docs/screenshots/live-search.png) |
+
 ## Features
 
 - **Universal item card** — one rarity-tinted card shared by Price Check, Item Info, Item Check,

@@ -2868,6 +2868,18 @@ button {
 .panel-section {
   padding: 12px;
 }
+.panel-equipment-toggle {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  color: var(--text-primary);
+  font-size: 12px;
+  cursor: pointer;
+}
+.panel-equipment-toggle input {
+  accent-color: var(--accent);
+}
+
 .panel-search {
   width: 100%;
 }

@@ -41,8 +41,7 @@ impl ModMatcher {
 
     /// Load stat entries from the trade API. Must be called before matching.
     pub fn load_stats(&self, entries: &[StatEntry]) {
-        StatTemplates::shared()
-            .update(&entries.iter().map(|e| e.text.clone()).collect::<Vec<_>>());
+        StatTemplates::shared().update(&entries.iter().map(|e| e.text.clone()).collect::<Vec<_>>());
 
         let mut stat_index: HashMap<String, Vec<StatEntry>> = HashMap::new();
         for entry in entries {
@@ -110,7 +109,11 @@ impl ModMatcher {
         let search_text = mod_.text.to_lowercase();
 
         // 1. Exact match on full text
-        if let Some(e) = inner.stats.iter().find(|s| s.text.to_lowercase() == search_text) {
+        if let Some(e) = inner
+            .stats
+            .iter()
+            .find(|s| !is_local_stat(s) && s.text.to_lowercase() == search_text)
+        {
             return Some(MatchResult {
                 stat_id: e.id.clone(),
                 confidence: 1.0,
@@ -122,6 +125,9 @@ impl ModMatcher {
         let numeric_template = replace_numbers_with_hash(&search_text);
         let mut numeric_fallback: Option<&StatEntry> = None;
         for stat in &inner.stats {
+            if is_local_stat(stat) {
+                continue;
+            }
             if replace_numbers_with_hash(&stat.text.to_lowercase()) == numeric_template {
                 if stat.r#type.as_deref() == Some(type_.raw_value()) {
                     return Some(MatchResult {
@@ -176,6 +182,9 @@ impl ModMatcher {
         }
 
         for entry in &candidates {
+            if is_local_stat(entry) {
+                continue;
+            }
             let stat_text = entry.text.to_lowercase();
             let stat_word_count = words(&stat_text).len();
             let mod_word_count = mod_words.len();
@@ -248,7 +257,7 @@ impl ModMatcher {
                         continue;
                     }
                 }
-                if let Some(result) = self.match_mod(mod_, mod_type) {
+                if let Some(result) = self.match_item_mod(item, mod_, mod_type) {
                     matched.push(ModMatch {
                         r#mod: mod_.clone(),
                         result,
@@ -262,15 +271,76 @@ impl ModMatcher {
 
         (matched, unmatched)
     }
+
+    fn match_item_mod(&self, item: &ParsedItem, mod_: &Mod, type_: ModType) -> Option<MatchResult> {
+        let template = replace_numbers_with_hash(&mod_.text.to_lowercase());
+        if is_local_property_mod(item, &template) {
+            let inner = self
+                .inner
+                .read()
+                .unwrap_or_else(|poisoned| poisoned.into_inner());
+            let local_text = format!("{} (local)", template.trim_start_matches('+'));
+            let candidates: Vec<_> = inner
+                .stats
+                .iter()
+                .filter(|stat| {
+                    replace_numbers_with_hash(&stat.text.to_lowercase()).trim_start_matches('+')
+                        == local_text
+                })
+                .collect();
+            if !candidates.is_empty() {
+                let stat = candidates
+                    .iter()
+                    .find(|s| s.r#type.as_deref() == Some(type_.raw_value()))
+                    .or_else(|| {
+                        candidates
+                            .iter()
+                            .find(|s| s.r#type.is_none() || s.r#type.as_deref() == Some("explicit"))
+                    })?;
+                return Some(MatchResult {
+                    stat_id: stat.id.clone(),
+                    confidence: 0.95,
+                    text: stat.text.clone(),
+                });
+            }
+        }
+        self.match_mod(mod_, type_)
+    }
 }
 
 // MARK: - Private
+
+fn is_local_stat(stat: &StatEntry) -> bool {
+    stat.text.to_ascii_lowercase().ends_with(" (local)")
+}
+
+// These modifiers affect an item's own displayed property when it has that property.
+// Trade distinguishes those stats with a "(Local)" suffix, absent from clipboard text.
+fn is_local_property_mod(item: &ParsedItem, template: &str) -> bool {
+    let stats = crate::item::parsed_item_derived(item);
+    match template.trim_start_matches('+') {
+        "#% increased armour" | "# to armour" => stats.armour.is_some(),
+        "#% increased evasion rating" | "# to evasion rating" => stats.evasion.is_some(),
+        "#% increased energy shield" | "# to maximum energy shield" => {
+            stats.energy_shield.is_some()
+        }
+        "#% increased block chance" => stats.block_chance.is_some(),
+        "#% increased attack speed" => stats.attacks_per_second.is_some(),
+        "# to accuracy rating" => stats.attacks_per_second.is_some(),
+        "#% increased critical hit chance" | "#% increased critical strike chance" => {
+            stats.attacks_per_second.is_some() && stats.crit_chance.is_some()
+        }
+        "#% increased physical damage" => stats.physical_damage_min.is_some(),
+        _ => false,
+    }
+}
 
 fn is_punctuation_char(c: char) -> bool {
     // Approximates CharacterSet.punctuationCharacters: Unicode P* categories.
     // ASCII math/currency symbols like '+' are symbols, not punctuation, so keep them.
     if c.is_ascii() {
-        c.is_ascii_punctuation() && !matches!(c, '+' | '<' | '>' | '=' | '^' | '`' | '|' | '~' | '$')
+        c.is_ascii_punctuation()
+            && !matches!(c, '+' | '<' | '>' | '=' | '^' | '`' | '|' | '~' | '$')
     } else {
         !c.is_alphanumeric() && !c.is_whitespace() && !c.is_control()
     }
@@ -444,11 +514,36 @@ impl ParsedItem {
     /// Same order as `all_mods`, paired with each mod's category.
     pub fn typed_mods(&self) -> Vec<(Mod, ModType)> {
         let mut mods = Vec::new();
-        mods.extend(self.implicit_mods.iter().cloned().map(|m| (m, ModType::Implicit)));
-        mods.extend(self.explicit_mods.iter().cloned().map(|m| (m, ModType::Explicit)));
-        mods.extend(self.crafted_mods.iter().cloned().map(|m| (m, ModType::Crafted)));
-        mods.extend(self.fractured_mods.iter().cloned().map(|m| (m, ModType::Fractured)));
-        mods.extend(self.enchant_mods.iter().cloned().map(|m| (m, ModType::Enchant)));
+        mods.extend(
+            self.implicit_mods
+                .iter()
+                .cloned()
+                .map(|m| (m, ModType::Implicit)),
+        );
+        mods.extend(
+            self.explicit_mods
+                .iter()
+                .cloned()
+                .map(|m| (m, ModType::Explicit)),
+        );
+        mods.extend(
+            self.crafted_mods
+                .iter()
+                .cloned()
+                .map(|m| (m, ModType::Crafted)),
+        );
+        mods.extend(
+            self.fractured_mods
+                .iter()
+                .cloned()
+                .map(|m| (m, ModType::Fractured)),
+        );
+        mods.extend(
+            self.enchant_mods
+                .iter()
+                .cloned()
+                .map(|m| (m, ModType::Enchant)),
+        );
         mods.extend(self.rune_mods.iter().cloned().map(|m| (m, ModType::Rune)));
         mods
     }

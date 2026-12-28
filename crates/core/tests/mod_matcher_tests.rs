@@ -117,3 +117,108 @@ fn test_cold_resistance_fuzzy_score_rejects_per_socketed_gem() {
     assert_eq!(result.stat_id, "stat.cold_res");
     assert_ne!(result.stat_id, "stat.cold_res_per_gem");
 }
+
+#[test]
+fn local_property_modifiers_select_local_trade_stats() {
+    use poe2holder_core::item::Rarity;
+    use poe2holder_core::pseudo::PseudoConverter;
+
+    let cases = [
+        ("50% increased Armour", "#% increased Armour", "armour"),
+        (
+            "50% increased Evasion Rating",
+            "#% increased Evasion Rating",
+            "evasion",
+        ),
+        (
+            "50% increased Energy Shield",
+            "#% increased Energy Shield",
+            "energy",
+        ),
+        (
+            "+50 to maximum Energy Shield",
+            "# to maximum Energy Shield",
+            "energy",
+        ),
+        ("+50 to Armour", "# to Armour", "armour"),
+        ("+50 to Evasion Rating", "# to Evasion Rating", "evasion"),
+        (
+            "50% increased Block chance",
+            "#% increased Block chance",
+            "block",
+        ),
+        (
+            "50% increased Attack Speed",
+            "#% increased Attack Speed",
+            "weapon",
+        ),
+        ("+50 to Accuracy Rating", "# to Accuracy Rating", "weapon"),
+        (
+            "50% increased Critical Hit Chance",
+            "#% increased Critical Hit Chance",
+            "weapon",
+        ),
+        (
+            "50% increased Physical Damage",
+            "#% increased Physical Damage",
+            "weapon",
+        ),
+    ];
+    for (mod_text, stat_text, property) in cases {
+        let matcher = ModMatcher::new();
+        matcher.load_stats(&[
+            StatEntry::new("global", stat_text, Some("explicit")),
+            StatEntry::new("local", format!("{stat_text} (Local)"), Some("explicit")),
+            StatEntry::new(
+                "fractured",
+                format!("{stat_text} (Local)"),
+                Some("fractured"),
+            ),
+        ]);
+        let mut item = ParsedItem::new(Rarity::Rare, "Test", "Test");
+        match property {
+            "armour" => item.armour = Some(100),
+            "evasion" => item.evasion = Some(100),
+            "energy" => item.energy_shield = Some(100),
+            "block" => item.block_chance = Some(20),
+            "weapon" => {
+                item.attacks_per_second = Some(1.5);
+                item.crit_chance = Some(5.0);
+                item.physical_damage_min = Some(10);
+            }
+            _ => unreachable!(),
+        }
+        item.explicit_mods.push(Mod {
+            text: mod_text.into(),
+            tier: None,
+            values: vec![50.0],
+        });
+        let (matches, unmatched) = matcher.match_all(&item, None);
+        assert!(unmatched.is_empty());
+        assert_eq!(matches[0].result.stat_id, "local", "{mod_text}");
+        let conversion = PseudoConverter::convert(&matches, None);
+        assert!(conversion.consumed_indices.is_empty(), "{mod_text}");
+
+        item.fractured_mods = std::mem::take(&mut item.explicit_mods);
+        let (matches, _) = matcher.match_all(&item, None);
+        assert_eq!(matches[0].result.stat_id, "fractured", "{mod_text}");
+    }
+}
+
+#[test]
+fn same_mod_on_item_without_property_uses_global_stat() {
+    use poe2holder_core::item::Rarity;
+    let matcher = ModMatcher::new();
+    matcher.load_stats(&[
+        StatEntry::new("local", "#% increased Armour (Local)", Some("explicit")),
+        StatEntry::new("global", "#% increased Armour", Some("explicit")),
+    ]);
+    let mut item = ParsedItem::new(Rarity::Rare, "Test", "Amulet");
+    item.explicit_mods.push(Mod {
+        text: "50% increased Armour".into(),
+        tier: None,
+        values: vec![50.0],
+    });
+    let (matches, _) = matcher.match_all(&item, None);
+    assert_eq!(matches[0].result.stat_id, "global");
+}

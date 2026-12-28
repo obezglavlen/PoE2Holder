@@ -53,6 +53,7 @@ struct PricePanelState {
     error: Signal<Option<String>>,
     enabled_mods: Signal<HashSet<usize>>,
     base_stats: Signal<Vec<BaseStatFilter>>,
+    filter_equipment_stats: Signal<bool>,
     needs_accessibility: Signal<bool>,
     league: Signal<String>,
     history: Signal<PriceHistory>,
@@ -132,7 +133,7 @@ impl PricePanelState {
         let payload = PriceCheckPayload {
             item: item.clone(),
             selected_mod_indices: Some(indices),
-            base_stats: BaseStatFilters::from_rows(&(self.base_stats)()),
+            base_stats: self.equipment_filters(),
             league: (self.league)(),
         };
         let backend = backend.clone();
@@ -191,6 +192,16 @@ impl PricePanelState {
         self.invalidate();
     }
 
+    fn equipment_filters(self) -> BaseStatFilters {
+        equipment_filters(&(self.base_stats)(), (self.filter_equipment_stats)())
+    }
+
+    fn set_filter_equipment_stats(self, enabled: bool) {
+        let mut signal = self.filter_equipment_stats;
+        signal.set(enabled);
+        self.invalidate();
+    }
+
     fn recheck_accessibility(self, backend: BackendHandle) {
         let mut needs_accessibility = self.needs_accessibility;
         spawn(async move {
@@ -198,6 +209,31 @@ impl PricePanelState {
                 needs_accessibility.set(false);
             }
         });
+    }
+}
+
+fn equipment_filters(rows: &[BaseStatFilter], enabled: bool) -> BaseStatFilters {
+    if enabled {
+        BaseStatFilters::from_rows(rows)
+    } else {
+        BaseStatFilters::default()
+    }
+}
+
+#[cfg(test)]
+mod price_panel_tests {
+    use super::*;
+
+    #[test]
+    fn equipment_filter_switch_preserves_values_when_reenabled() {
+        let mut rows = BaseStatFilter::hydrated(None);
+        rows[3].min = "100".into();
+        rows[3].max = "200".into();
+        assert!(equipment_filters(&rows, false).is_empty());
+        let restored = equipment_filters(&rows, true);
+        let armour = restored.ar.unwrap();
+        assert_eq!(armour.min, Some(100.0));
+        assert_eq!(armour.max, Some(200.0));
     }
 }
 
@@ -213,6 +249,7 @@ pub fn PriceCheckPanel(#[props(default)] backend: BackendHandle) -> Element {
         error: use_signal(|| None::<String>),
         enabled_mods: use_signal(HashSet::new),
         base_stats: use_signal(|| BaseStatFilter::hydrated(None)),
+        filter_equipment_stats: use_signal(|| true),
         needs_accessibility: use_signal(|| false),
         league: use_signal(|| "Standard".to_string()),
         history: use_signal(PriceHistory::default),
@@ -302,20 +339,35 @@ pub fn PriceCheckPanel(#[props(default)] backend: BackendHandle) -> Element {
             on_toggle: EventHandler::new(move |index| state.toggle_mod(index)),
             on_set_all: EventHandler::new(move |all| state.set_all_mods(all)),
         });
-        let stat_editor = ItemCardStatEditor {
+        let stat_indices = relevant_base_stat_indices(Some(&item));
+        let show_equipment_filter = requires_mod_selection(&item) && !stat_indices.is_empty();
+        let filter_equipment_stats = (state.filter_equipment_stats)();
+        let stat_editor = (show_equipment_filter && filter_equipment_stats).then(|| ItemCardStatEditor {
             filters: (state.base_stats)(),
-            indices: relevant_base_stat_indices(Some(&item)),
+            indices: stat_indices,
             on_change: EventHandler::new(move |(index, min, max): (usize, String, String)| {
                 state.set_base_stat(index, min, max);
             }),
-        };
+        });
         content.push(rsx! {
             ItemCard {
                 data: ItemCardData::from_parsed(&item),
-                stat_editor: Some(stat_editor),
+                stat_editor,
                 mod_toggles,
             }
         });
+        if show_equipment_filter {
+            content.push(rsx! {
+                label { class: "panel-equipment-toggle",
+                    input {
+                        r#type: "checkbox",
+                        checked: filter_equipment_stats,
+                        onchange: move |event| state.set_filter_equipment_stats(event.checked()),
+                    }
+                    "Filter by equipment stats"
+                }
+            });
+        }
         let can_search = !requires_mod_selection(&item) || !(state.enabled_mods)().is_empty();
         let backend_search = backend.clone();
         content.push(rsx! {
@@ -353,7 +405,7 @@ pub fn PriceCheckPanel(#[props(default)] backend: BackendHandle) -> Element {
             };
             let mut indices: Vec<usize> = (state.enabled_mods)().into_iter().collect();
             indices.sort_unstable();
-            let base_stats = BaseStatFilters::from_rows(&(state.base_stats)());
+            let base_stats = state.equipment_filters();
             let league = (state.league)();
             let backend = backend_live.clone();
             spawn(async move {

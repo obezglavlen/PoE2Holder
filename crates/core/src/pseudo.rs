@@ -161,6 +161,9 @@ impl PseudoConverter {
             if m.result.confidence < 0.5 {
                 continue;
             }
+            if m.result.text.to_ascii_lowercase().ends_with(" (local)") {
+                continue;
+            }
             if !Self::is_convertible(m.r#type) {
                 continue;
             }

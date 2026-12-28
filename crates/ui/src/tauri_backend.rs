@@ -40,7 +40,16 @@ impl Backend for TauriBackend {
         Box::pin(async move { invoke("record_controller_binding", json!({ "which": which })).await })
     }
     fn app_state(&self) -> BackendFuture<AppState> {
-        Box::pin(async { invoke("app_state", json!({})).await.unwrap_or_default() })
+        Box::pin(async {
+            invoke("app_state", json!({}))
+                .await
+                .unwrap_or_else(|error| AppState {
+                    settings_warning: Some(format!(
+                        "Could not load application state: {error}. Restart the app and try again."
+                    )),
+                    ..AppState::default()
+                })
+        })
     }
 
     fn read_clipboard_text(&self) -> BackendFuture<Option<String>> {
@@ -602,7 +611,10 @@ async fn invoke<T: DeserializeOwned>(command: &str, args: Value) -> Result<T, St
         .ok()
         .and_then(|value| value.dyn_into::<js_sys::Function>().ok())
         .ok_or_else(|| "Tauri IPC is unavailable.".to_string())?;
-    let js_args = serde_wasm_bindgen::to_value(&args).map_err(|error| error.to_string())?;
+    use serde::Serialize;
+    let js_args = args
+        .serialize(&serde_wasm_bindgen::Serializer::json_compatible())
+        .map_err(|error| error.to_string())?;
     let promise = invoke_fn
         .call2(&internals, &JsValue::from_str(command), &js_args)
         .map_err(js_error)?

@@ -99,10 +99,38 @@ pub fn clipboard_change_count() -> i64 {
 }
 
 pub fn discover() -> Vec<DiscoveryResult> {
-    // todo: probe Steam `libraryfolders.vdf` + `appmanifest_2694490.acf` and the registry install
-    // path (`HKLM\SOFTWARE\WOW6432Node\Grinding Gear Games\Path of Exile 2`) for
-    // PathOfExileSteam.exe / PathOfExile2.exe and derive `logs\Client.txt`.
-    Vec::new()
+    use std::path::PathBuf;
+    use winreg::enums::{HKEY_CURRENT_USER, HKEY_LOCAL_MACHINE, KEY_READ, KEY_WOW64_32KEY, KEY_WOW64_64KEY};
+    use winreg::RegKey;
+
+    let mut steam_roots = Vec::new();
+    let mut game_roots = Vec::new();
+    let read_paths = |hive, key: &str, value: &str, destination: &mut Vec<PathBuf>| {
+        for view in [KEY_WOW64_32KEY, KEY_WOW64_64KEY] {
+            if let Ok(registry) = RegKey::predef(hive).open_subkey_with_flags(key, KEY_READ | view) {
+                if let Ok(path) = registry.get_value::<String, _>(value) {
+                    if !path.is_empty() {
+                        destination.push(PathBuf::from(path));
+                    }
+                }
+            }
+        }
+    };
+    read_paths(HKEY_CURRENT_USER, r"Software\Valve\Steam", "SteamPath", &mut steam_roots);
+    read_paths(HKEY_LOCAL_MACHINE, r"Software\Valve\Steam", "InstallPath", &mut steam_roots);
+    for hive in [HKEY_LOCAL_MACHINE, HKEY_CURRENT_USER] {
+        for value in ["InstallLocation", "InstallPath", "Path"] {
+            read_paths(hive, r"Software\Grinding Gear Games\Path of Exile 2", value, &mut game_roots);
+        }
+    }
+    for variable in ["ProgramFiles(x86)", "ProgramFiles"] {
+        if let Some(root) = std::env::var_os(variable) {
+            let root = PathBuf::from(root);
+            steam_roots.push(root.join("Steam"));
+            game_roots.push(root.join("Grinding Gear Games").join("Path of Exile 2"));
+        }
+    }
+    super::windows_path::discover_from_roots(&steam_roots, &game_roots)
 }
 
 pub use super::windows_path::validate_game_path;

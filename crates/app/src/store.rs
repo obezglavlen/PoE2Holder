@@ -398,6 +398,27 @@ mod tests {
     }
 
     #[test]
+    fn manually_selected_game_and_settings_survive_restart() {
+        let path = settings_path();
+        let store = DataStore::open(path.clone());
+        let game = r"D:\Games\Path of Exile 2";
+        let log = r"D:\Games\Path of Exile 2\logs\Client.txt";
+        store.save_game_discovery(game, Some(log), None).unwrap();
+        store.set_league("Hardcore").unwrap();
+        store.set_auto_copy_enabled(false).unwrap();
+        drop(store);
+
+        let reopened = DataStore::open(path.clone());
+        assert!(reopened.is_setup_complete());
+        assert_eq!(reopened.game_path().as_deref(), Some(game));
+        assert_eq!(reopened.log_path().as_deref(), Some(log));
+        assert_eq!(reopened.league(), "Hardcore");
+        assert!(!reopened.auto_copy_enabled());
+        assert!(reopened.warning().is_none());
+        fs::remove_dir_all(path.parent().unwrap()).unwrap();
+    }
+
+    #[test]
     fn controller_bindings_persist_and_reject_overlaps() {
         let path = settings_path();
         let store = DataStore::open(path.clone());

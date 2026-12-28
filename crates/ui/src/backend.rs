@@ -11,11 +11,13 @@
 
 use std::cell::{Cell, RefCell};
 use std::collections::HashMap;
+use std::collections::BTreeMap;
 use std::future::Future;
 use std::pin::Pin;
 use std::rc::Rc;
 
 use poe2holder_core::{CraftRecipe, ItemParser, ParsedItem, Rarity};
+use poe2holder_core::controller::ControllerBinding;
 
 use crate::trade_query_editor::TradeSearchConfigExt;
 
@@ -139,6 +141,8 @@ pub trait Backend {
         key: String,
         modifiers: i64,
     ) -> BackendFuture<Result<(), String>>;
+    fn set_controller_bindings(&self, bindings: BTreeMap<String, ControllerBinding>) -> BackendFuture<Result<(), String>>;
+    fn record_controller_binding(&self, which: String) -> BackendFuture<Result<ControllerBinding, String>>;
     fn cache_size_bytes(&self) -> BackendFuture<u64>;
     fn clear_cache(&self) -> BackendFuture<()>;
     fn read_log(&self) -> BackendFuture<String>;
@@ -318,6 +322,15 @@ impl Backend for MockBackend {
     fn app_state(&self) -> BackendFuture<AppState> {
         let state = self.state.borrow().clone();
         Box::pin(async move { state })
+    }
+
+    fn set_controller_bindings(&self, bindings: BTreeMap<String, ControllerBinding>) -> BackendFuture<Result<(), String>> {
+        self.state.borrow_mut().controller_bindings = bindings;
+        Box::pin(async { Ok(()) })
+    }
+
+    fn record_controller_binding(&self, _which: String) -> BackendFuture<Result<ControllerBinding, String>> {
+        Box::pin(async { Err("Controller input is unavailable in preview.".to_owned()) })
     }
 
     fn read_clipboard_text(&self) -> BackendFuture<Option<String>> {

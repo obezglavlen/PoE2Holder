@@ -20,6 +20,8 @@ extern "C" {
     fn AXIsProcessTrusted() -> u8;
     fn AXIsProcessTrustedWithOptions(options: CFTypeRef) -> u8;
     static kAXTrustedCheckOptionPrompt: CFTypeRef;
+    fn AXUIElementCreateApplication(pid: i32) -> CFTypeRef;
+    fn AXUIElementCopyAttributeValue(element: CFTypeRef, attribute: CFTypeRef, value: *mut CFTypeRef) -> i32;
 }
 
 #[link(name = "CoreFoundation", kind = "framework")]
@@ -36,6 +38,39 @@ extern "C" {
     static kCFBooleanTrue: CFTypeRef;
     static kCFTypeDictionaryKeyCallBacks: c_void;
     static kCFTypeDictionaryValueCallBacks: c_void;
+    fn CFStringCreateWithCString(allocator: CFTypeRef, value: *const std::ffi::c_char, encoding: u32) -> CFTypeRef;
+    fn CFStringGetCString(value: CFTypeRef, buffer: *mut std::ffi::c_char, size: isize, encoding: u32) -> u8;
+}
+
+/// Wine may use the same executable for many games. Identify the foreground game by the
+/// focused window's accessibility title, and fail closed when that title is unavailable.
+pub fn is_game_focused() -> bool {
+    use objc2_app_kit::NSWorkspace;
+    let Some(app) = NSWorkspace::sharedWorkspace().frontmostApplication() else { return false; };
+    if app.processIdentifier() == std::process::id() as i32 || app.isTerminated() { return false; }
+    unsafe {
+        const UTF8: u32 = 0x08000100;
+        let application = AXUIElementCreateApplication(app.processIdentifier());
+        if application.is_null() { return false; }
+        let focused_key = CFStringCreateWithCString(std::ptr::null(), c"AXFocusedWindow".as_ptr(), UTF8);
+        let title_key = CFStringCreateWithCString(std::ptr::null(), c"AXTitle".as_ptr(), UTF8);
+        let mut window: CFTypeRef = std::ptr::null();
+        let mut title: CFTypeRef = std::ptr::null();
+        let ok = !focused_key.is_null() && !title_key.is_null()
+            && AXUIElementCopyAttributeValue(application, focused_key, &mut window) == 0
+            && !window.is_null()
+            && AXUIElementCopyAttributeValue(window, title_key, &mut title) == 0
+            && !title.is_null();
+        let mut bytes = [0i8; 512];
+        let result = ok && CFStringGetCString(title, bytes.as_mut_ptr(), bytes.len() as isize, UTF8) != 0
+            && std::ffi::CStr::from_ptr(bytes.as_ptr()).to_string_lossy().trim().eq_ignore_ascii_case("Path of Exile 2");
+        if !title.is_null() { CFRelease(title); }
+        if !window.is_null() { CFRelease(window); }
+        if !focused_key.is_null() { CFRelease(focused_key); }
+        if !title_key.is_null() { CFRelease(title_key); }
+        CFRelease(application);
+        result
+    }
 }
 
 pub fn is_accessibility_trusted() -> bool {

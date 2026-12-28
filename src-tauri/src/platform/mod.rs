@@ -32,6 +32,10 @@ pub fn is_accessibility_trusted() -> bool {
     imp::is_accessibility_trusted()
 }
 
+pub fn is_game_focused() -> bool {
+    imp::is_game_focused()
+}
+
 pub fn request_accessibility() {
     imp::request_accessibility();
 }

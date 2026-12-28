@@ -1,6 +1,7 @@
 //! Pure domain logic for PoE2 Holder.
 
 pub mod craft;
+pub mod controller;
 pub mod hotkey;
 pub mod item;
 pub mod mod_matcher;

@@ -2,6 +2,8 @@
 
 use crate::models::DiscoveryResult;
 
+pub fn is_game_focused() -> bool { false }
+
 pub fn is_accessibility_trusted() -> bool {
     false
 }

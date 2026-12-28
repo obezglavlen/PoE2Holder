@@ -32,6 +32,13 @@ impl TauriBackend {
 }
 
 impl Backend for TauriBackend {
+    fn set_controller_bindings(&self, bindings: std::collections::BTreeMap<String, poe2holder_core::controller::ControllerBinding>) -> BackendFuture<Result<(), String>> {
+        Box::pin(async move { invoke("set_controller_bindings", json!({ "bindings": bindings })).await })
+    }
+
+    fn record_controller_binding(&self, which: String) -> BackendFuture<Result<poe2holder_core::controller::ControllerBinding, String>> {
+        Box::pin(async move { invoke("record_controller_binding", json!({ "which": which })).await })
+    }
     fn app_state(&self) -> BackendFuture<AppState> {
         Box::pin(async { invoke("app_state", json!({})).await.unwrap_or_default() })
     }

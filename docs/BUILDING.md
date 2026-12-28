@@ -8,6 +8,7 @@ WASM) with the backend in `crates/app` / `crates/core`.
 Common:
 
 - Rust stable (`rust-toolchain.toml`)
+- CMake on `PATH` (builds the bundled SDL3 controller library)
 - WASM target: `rustup target add wasm32-unknown-unknown`
 - Dioxus CLI: `cargo install dioxus-cli --locked --version 0.7.10`
   (pin the version to the `dioxus` crate in `Cargo.lock`; other 0.7.x `dx` builds log a version
@@ -65,7 +66,7 @@ wanted, build one without Finder automation:
 mkdir -p dist
 cp -R "target/release/bundle/macos/PoE2 Holder.app" "dist/PoE2 Holder.app"
 hdiutil create -volname "PoE2 Holder" -srcfolder "dist/PoE2 Holder.app" -ov -format UDZO \
-  "dist/PoE2 Holder_0.5.2_arm64.dmg"
+  "dist/PoE2 Holder_1.0.2_arm64.dmg"
 ```
 
 Plain `cargo tauri build` additionally tries Tauri's DMG bundler, which drives Finder through

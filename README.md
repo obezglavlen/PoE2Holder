@@ -13,17 +13,29 @@ and all domain logic in plain Rust. The original Swift app is preserved on the `
   defences, resistances and waystone Tier/Area, and omits empty sections.
 - **Price Check** — inline editable base stats and in-card modifier toggles; compact result rows
   list extra mods with a seller/price footer, one-click whisper copy and the price-history chart.
+  Equipment filters account for item quality, and pseudo-modifier totals include relevant item
+  modifiers when building trade searches.
 - **Trade search** — filtered searches documented in-game style; listing cards carry mod tier
   badges parsed from the trade API, with Copy Whisper and per-listing Trade actions.
 - **Live Search** — watches the trade API for new listings; the POESESSID cookie lives in the
   OS secret store (see below).
 - **Item Info / Item Check** — read-only clipboard item card, also available in floating panels
   from global hotkeys.
+- **Controller shortcuts** — configure button combinations for price check, quick trade, item
+  check, waystone check and closing floating panels under Settings → Hotkeys. Shortcuts work
+  while PoE2 is focused; the close shortcut also works while a floating panel is focused. Xbox-style
+  buttons and controller inputs exposed by SDL3, including supported paddles and touchpad swipes,
+  can be recorded. Steam Input and the controller determine which inputs are available.
 - **Waystones** — pasted waystone analysis with tier/area/quantity/rarity badges and
   severity-rated risk flags.
 - **Craft** — recipe-matched craft checklists with step progress and cost estimate.
 - **Automatic updates** — release builds check for signed updates when the app starts. Releases
   must be reachable without GitHub authentication; see the release notes below.
+
+Controller buttons are also sent to the game, so choose combinations that do not interfere with
+in-game controls. On macOS, controller shortcuts require Accessibility permission to identify the
+focused PoE2 window. Auto-copy sends keyboard input and may change a controller-selected item;
+if copying fails, copy the item manually and turn off auto-copy in Settings → Hotkeys.
 
 ## Layout
 
@@ -43,7 +55,7 @@ backend services directly; everything goes through the Tauri commands documented
 
 ## Building
 
-Prerequisites (full details in [`docs/BUILDING.md`](docs/BUILDING.md)):
+Prerequisites include CMake (used to build the bundled SDL3 controller library), in addition to the tools below. Full details are in [`docs/BUILDING.md`](docs/BUILDING.md):
 
 ```sh
 rustup target add wasm32-unknown-unknown

@@ -1,10 +1,12 @@
 //! Persistent app settings (port of `Services/DataStore.swift`), backed by
 //! `<app_support>/Poe2Holder/settings.json` instead of `UserDefaults`.
 
+use std::collections::BTreeMap;
 use std::fs;
 use std::path::PathBuf;
 use std::sync::Mutex;
 
+use poe2holder_core::controller::ControllerBinding;
 use poe2holder_core::HotkeySettings;
 use serde::{Deserialize, Serialize};
 
@@ -13,6 +15,8 @@ use crate::paths::{app_support_dir, atomic_write};
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(default)]
 struct Settings {
+    #[serde(rename = "controllerBindings")]
+    controller_bindings: BTreeMap<String, ControllerBinding>,
     #[serde(rename = "gamePath")]
     game_path: Option<String>,
     #[serde(rename = "logPath")]
@@ -51,6 +55,7 @@ struct Settings {
 impl Default for Settings {
     fn default() -> Self {
         Self {
+            controller_bindings: BTreeMap::new(),
             game_path: None,
             log_path: None,
             prefix_path: None,
@@ -157,6 +162,44 @@ impl DataStore {
     }
 
     // MARK: - Game Path
+
+    pub fn controller_bindings(&self) -> BTreeMap<String, ControllerBinding> {
+        self.read(|settings| settings.controller_bindings.clone())
+    }
+
+    /// Persist the complete validated set atomically, retaining prior settings on failure.
+    pub fn set_controller_bindings(
+        &self,
+        bindings: BTreeMap<String, ControllerBinding>,
+    ) -> Result<(), String> {
+        const ACTIONS: [&str; 5] = [
+            "priceCheck",
+            "quickTrade",
+            "itemCheck",
+            "waystoneCheck",
+            "closePanel",
+        ];
+        for (action, binding) in &bindings {
+            if !ACTIONS.contains(&action.as_str()) {
+                return Err("Unknown controller action.".into());
+            }
+            if binding.0.is_empty()
+                || binding.0.len() > 4
+                || binding
+                    .0
+                    .iter()
+                    .any(|input| input.is_empty() || input.len() > 80)
+            {
+                return Err("Invalid controller combination.".into());
+            }
+            if bindings.iter().any(|(other_action, other)| {
+                action != other_action && binding.conflicts_with(other)
+            }) {
+                return Err("Controller combinations cannot overlap.".into());
+            }
+        }
+        self.update(|settings| settings.controller_bindings = bindings)
+    }
 
     pub fn game_path(&self) -> Option<String> {
         self.read(|s| s.game_path.clone())
@@ -352,6 +395,67 @@ mod tests {
         std::env::temp_dir()
             .join(uuid::Uuid::new_v4().to_string())
             .join("settings.json")
+    }
+
+    #[test]
+    fn controller_bindings_persist_and_reject_overlaps() {
+        let path = settings_path();
+        let store = DataStore::open(path.clone());
+        assert!(store.controller_bindings().is_empty());
+        let mut bindings = BTreeMap::new();
+        bindings.insert(
+            "priceCheck".to_owned(),
+            ControllerBinding(["a".to_owned(), "left".to_owned()].into_iter().collect()),
+        );
+        store.set_controller_bindings(bindings.clone()).unwrap();
+        assert_eq!(
+            DataStore::open(path.clone()).controller_bindings(),
+            bindings
+        );
+        let mut invalid = bindings.clone();
+        invalid.insert(
+            "itemCheck".to_owned(),
+            ControllerBinding(["a".to_owned()].into_iter().collect()),
+        );
+        assert!(store.set_controller_bindings(invalid).is_err());
+        assert_eq!(store.controller_bindings(), bindings);
+        let mut with_close = bindings.clone();
+        with_close.insert(
+            "closePanel".to_owned(),
+            ControllerBinding(
+                ["rightshoulder".to_owned(), "east".to_owned()]
+                    .into_iter()
+                    .collect(),
+            ),
+        );
+        store.set_controller_bindings(with_close.clone()).unwrap();
+        assert_eq!(
+            DataStore::open(path.clone()).controller_bindings(),
+            with_close
+        );
+        let mut conflicting_close = bindings.clone();
+        conflicting_close.insert(
+            "closePanel".to_owned(),
+            ControllerBinding(["a".to_owned()].into_iter().collect()),
+        );
+        assert!(store.set_controller_bindings(conflicting_close).is_err());
+        assert_eq!(store.controller_bindings(), with_close);
+        store.set_controller_bindings(bindings.clone()).unwrap();
+        let mut unknown = bindings.clone();
+        unknown.insert(
+            "unexpected".to_owned(),
+            ControllerBinding(["b".to_owned()].into_iter().collect()),
+        );
+        assert!(store.set_controller_bindings(unknown).is_err());
+        assert_eq!(
+            DataStore::open(path.clone()).controller_bindings(),
+            bindings
+        );
+        store.set_controller_bindings(BTreeMap::new()).unwrap();
+        assert!(DataStore::open(path.clone())
+            .controller_bindings()
+            .is_empty());
+        fs::remove_dir_all(path.parent().unwrap()).unwrap();
     }
 
     #[test]

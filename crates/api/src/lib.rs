@@ -17,6 +17,9 @@ pub use poe2holder_core::{
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(default, rename_all = "camelCase")]
 pub struct AppState {
+    pub controller_bindings: BTreeMap<String, poe2holder_core::controller::ControllerBinding>,
+    pub controller_devices: Vec<String>,
+    pub controller_error: Option<String>,
     pub is_setup_complete: bool,
     pub game_path: Option<String>,
     pub log_path: Option<String>,
@@ -44,6 +47,9 @@ pub struct AppState {
 impl Default for AppState {
     fn default() -> Self {
         Self {
+            controller_bindings: BTreeMap::new(),
+            controller_devices: Vec::new(),
+            controller_error: None,
             is_setup_complete: false,
             game_path: None,
             log_path: None,
@@ -678,6 +684,7 @@ mod tests {
             "updaterAvailable",
             "isWindows",
             "hotkeyErrors",
+            "controllerBindings",
             "accessibilityTrusted",
             "hotkey",
             "quickTradeHotkey",
@@ -698,6 +705,7 @@ mod tests {
         assert!(state.auto_update_enabled);
         assert!(!state.updater_available);
         assert_eq!(state.app_version, env!("CARGO_PKG_VERSION"));
+        assert!(state.controller_bindings.is_empty());
     }
 
     #[test]

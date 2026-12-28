@@ -30,7 +30,14 @@ use crate::{panel, platform, Backend};
 #[tauri::command(async)]
 pub fn app_state(backend: State<'_, Backend>) -> AppState {
     let data = &backend.data;
+    let (controller_devices, controller_error) = {
+        let controller = backend.controller.lock().unwrap_or_else(|e| e.into_inner());
+        (controller.devices.clone(), controller.error.clone())
+    };
     AppState {
+        controller_bindings: data.controller_bindings(),
+        controller_devices,
+        controller_error,
         is_setup_complete: data.is_setup_complete(),
         game_path: data.game_path(),
         log_path: data.log_path(),
@@ -58,6 +65,37 @@ pub fn app_state(backend: State<'_, Backend>) -> AppState {
         price_history_currency: data.price_history_currency(),
         settings_warning: data.warning(),
     }
+}
+
+#[tauri::command(async)]
+pub fn set_controller_bindings(
+    bindings: std::collections::BTreeMap<String, poe2holder_core::controller::ControllerBinding>,
+    backend: State<'_, Backend>,
+) -> Result<(), String> {
+    backend.data.set_controller_bindings(bindings)
+}
+
+#[tauri::command]
+pub async fn record_controller_binding(
+    which: String,
+    backend: State<'_, Backend>,
+) -> Result<poe2holder_core::controller::ControllerBinding, String> {
+    if !["priceCheck", "quickTrade", "itemCheck", "waystoneCheck", "closePanel"]
+        .contains(&which.as_str())
+    {
+        return Err("Unknown controller action.".into());
+    }
+    let controller = std::sync::Arc::clone(&backend.controller);
+    let data = std::sync::Arc::clone(&backend.data);
+    tauri::async_runtime::spawn_blocking(move || {
+        let binding = crate::controller::record(&controller, std::time::Duration::from_secs(15))?;
+        let mut bindings = data.controller_bindings();
+        bindings.insert(which, binding.clone());
+        data.set_controller_bindings(bindings)?;
+        Ok(binding)
+    })
+    .await
+    .map_err(|error| format!("Controller recording failed: {error}"))?
 }
 
 #[tauri::command(async)]

@@ -25,6 +25,8 @@
     "allow-save-poesessid",
     "allow-clear-poesessid",
     "allow-set-hotkey",
+    "allow-set-controller-bindings",
+    "allow-record-controller-binding",
     "allow-cache-size-bytes",
     "allow-clear-cache",
     "allow-read-log",

@@ -14,6 +14,28 @@ use crate::Backend;
 pub const PRICE_PANEL: &str = "panel-price";
 pub const CHECK_PANEL: &str = "panel-check";
 
+/// Called on the main thread when handling controller input.
+pub fn has_visible_panel(app: &AppHandle) -> bool {
+    [PRICE_PANEL, CHECK_PANEL].iter().any(|label| {
+        #[cfg(target_os = "macos")]
+        {
+            use tauri_nspanel::ManagerExt;
+            if let Ok(panel) = app.get_webview_panel(label) {
+                return panel.is_visible();
+            }
+        }
+        app.get_webview_window(label)
+            .is_some_and(|window| window.is_visible().unwrap_or(false))
+    })
+}
+
+pub fn panel_is_focused(app: &AppHandle) -> bool {
+    [PRICE_PANEL, CHECK_PANEL].iter().any(|label| {
+        app.get_webview_window(label)
+            .is_some_and(|window| window.is_focused().unwrap_or(false))
+    })
+}
+
 const EMPTY_CLIPBOARD: &str = "Clipboard is empty. Copy an item in-game first.";
 const INVALID_CLIPBOARD: &str = "Clipboard does not contain a valid PoE2 item.";
 const AUTO_COPY_MISSED: &str = if cfg!(target_os = "windows") {

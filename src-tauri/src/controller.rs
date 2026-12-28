@@ -36,6 +36,7 @@ struct Runtime {
     matcher: ControllerMatcher,
     close_matcher: ControllerMatcher,
     triggers: HashMap<(JoystickId, sdl3::gamepad::Axis), bool>,
+    sticks: HashMap<(JoystickId, sdl3::gamepad::Axis), i16>,
     touches: HashMap<(JoystickId, i32, i32), (f32, f32)>,
 }
 
@@ -53,6 +54,13 @@ fn action(name: &str) -> Option<HotkeyAction> {
 
 fn trigger_pressed(was_pressed: bool, value: i16) -> bool {
     value > if was_pressed { 12_000 } else { 16_000 }
+}
+
+fn stick_scroll(value: i16) -> f64 {
+    const DEAD_ZONE: f64 = 8_000.0;
+    let value = f64::from(value);
+    let magnitude = ((value.abs() - DEAD_ZONE) / (32_767.0 - DEAD_ZONE)).clamp(0.0, 1.0);
+    value.signum() * magnitude * 16.0
 }
 
 fn should_close_panel(recording: bool, visible: bool, focused: bool) -> bool {
@@ -116,6 +124,7 @@ pub fn start(app: &AppHandle) {
             matcher: ControllerMatcher::default(),
             close_matcher: ControllerMatcher::default(),
             triggers: HashMap::new(),
+            sticks: HashMap::new(),
             touches: HashMap::new(),
         })
     })();
@@ -173,6 +182,7 @@ fn tick(app: &AppHandle) {
                     runtime.matcher.disconnect(which.raw());
                     runtime.close_matcher.disconnect(which.raw());
                     runtime.triggers.retain(|(id, _), _| *id != which);
+                    runtime.sticks.retain(|(id, _), _| *id != which);
                     runtime.touches.retain(|(id, _, _), _| *id != which);
                 }
                 Event::GamepadButtonDown { which, button, .. } => {
@@ -218,6 +228,15 @@ fn tick(app: &AppHandle) {
                             down,
                         );
                     }
+                }
+                Event::GamepadAxisMotion {
+                    which, axis, value, ..
+                } if matches!(
+                    axis,
+                    sdl3::gamepad::Axis::LeftY | sdl3::gamepad::Axis::RightY
+                ) =>
+                {
+                    runtime.sticks.insert((which, axis), value);
                 }
                 Event::GamepadTouchpadDown {
                     which,
@@ -268,6 +287,27 @@ fn tick(app: &AppHandle) {
                 _ => {}
             }
         }
+        let recording = backend
+            .controller
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .recording
+            .is_some();
+        if !recording
+            && crate::panel::has_visible_panel(app)
+            && (crate::platform::is_game_focused() || crate::panel::panel_is_focused(app))
+        {
+            let scroll = runtime
+                .sticks
+                .values()
+                .copied()
+                .map(stick_scroll)
+                .max_by(|a, b| a.abs().total_cmp(&b.abs()))
+                .unwrap_or(0.0);
+            if scroll != 0.0 {
+                crate::panel::scroll_visible_panel(app, scroll);
+            }
+        }
         backend
             .controller
             .lock()
@@ -290,6 +330,16 @@ mod tests {
         assert!(trigger_pressed(false, 17_000));
         assert!(trigger_pressed(true, 15_000));
         assert!(!trigger_pressed(true, 12_000));
+    }
+
+    #[test]
+    fn stick_scroll_has_dead_zone_and_proportional_direction() {
+        assert_eq!(stick_scroll(8_000), 0.0);
+        assert_eq!(stick_scroll(-8_000), 0.0);
+        assert!(stick_scroll(16_000) > 0.0);
+        assert!(stick_scroll(-16_000) < 0.0);
+        assert_eq!(stick_scroll(i16::MAX), 16.0);
+        assert_eq!(stick_scroll(i16::MIN), -16.0);
     }
 
     #[test]

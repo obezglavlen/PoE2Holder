@@ -115,7 +115,8 @@ produce and verify the Windows installer.
 
 Release jobs restore versioned CLI binaries separately from Cargo dependencies. The
 `warm-build-cli-cache.yml` workflow populates the default-branch cache on workflow changes and
-weekly, so release tags can reuse it. A cache miss compiles the pinned tools as a fallback.
+weekly, so release tags can reuse it. On a cache miss, x64 Windows downloads the pinned official
+CLI archives and verifies their SHA-256 hashes; other runners compile the pinned tools.
 
 ## Automatic updates
 

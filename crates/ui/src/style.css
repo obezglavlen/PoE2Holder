@@ -2788,12 +2788,45 @@ button:disabled {
   display: flex;
   align-items: center;
   gap: 8px;
+  padding: 0;
+  border: 0;
+  background: transparent;
   color: var(--text-primary);
+  font-family: var(--font-sans);
   font-size: 12px;
+  text-align: left;
   cursor: pointer;
 }
-.panel-equipment-toggle input {
-  accent-color: var(--accent);
+.panel-equipment-toggle:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 3px;
+}
+.panel-switch {
+  position: relative;
+  flex: none;
+  box-sizing: border-box;
+  width: 36px;
+  height: 20px;
+  border: 1px solid color-mix(in srgb, var(--bevel) 70%, transparent);
+  border-radius: 10px;
+  background: var(--well);
+}
+.panel-switch--on {
+  border-color: var(--accent);
+  background: var(--accent);
+}
+.panel-switch__knob {
+  position: absolute;
+  top: 3px;
+  left: 3px;
+  width: 12px;
+  height: 12px;
+  border-radius: 50%;
+  background: var(--text-muted);
+}
+.panel-switch--on .panel-switch__knob {
+  transform: translateX(16px);
+  background: var(--ink);
 }
 
 .panel-search {

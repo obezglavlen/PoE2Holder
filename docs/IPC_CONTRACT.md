@@ -198,6 +198,7 @@ older JSON with only `gamePath`/`logPath`/`prefixPath` still deserialises (`conf
   "selectedModIndices": [0, 1, 2],
   "baseStats": { "dps": { "min": 100, "max": 140 }, "ar": { "min": 500 } },
   "filterByBase": true,
+  "smartSearch": true,
   "league": "Standard"
 }
 ```
@@ -210,6 +211,7 @@ older JSON with only `gamePath`/`logPath`/`prefixPath` still deserialises (`conf
 - `baseStats: BaseStatFilters` — `{ dps?, pdps?, edps?, ar?, ev?, es?, crit?, aps?, ward?,
   block?, spirit? }`, each a `{ min?: number, max?: number }` range; omitted = unset.
 - `filterByBase: boolean` — include the base item type in the trade query; omitted defaults to true. Waystones use their category and tier instead.
+- `smartSearch: boolean` — choose the mod group for price checks: AND for up to 3 enabled mods; COUNT requiring all but 1 for 4–5, all but 2 for 6–7, and all but 3 for 8 or more. When false, use AND. Omitted defaults to true.
 - `league: string`
 
 ### `PriceSummary` (returned by `price_check`)

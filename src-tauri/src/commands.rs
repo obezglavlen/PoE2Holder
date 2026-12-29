@@ -329,6 +329,7 @@ pub fn price_check(
             selected.as_ref(),
             &base_stats,
             payload.filter_by_base,
+            payload.smart_search,
         )
         .map_err(|error| {
             log(&format!("Search failed: {error}"));

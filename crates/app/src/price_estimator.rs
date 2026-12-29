@@ -35,7 +35,7 @@ pub enum QueryMode {
     Exact,
     /// Rare/waystone/magic: all matched mods ANDed.
     Similar,
-    /// Fallback: count of matched mods.
+    /// Count of matched mods.
     Relaxed,
 }
 
@@ -325,11 +325,15 @@ impl ModSearchPlan {
     }
 
     fn relaxed_query(&self) -> TradeQuery {
+        self.count_query((self.active_count as i64 - 1).max(1))
+    }
+
+    fn count_query(&self, min: i64) -> TradeQuery {
         let relaxed_group = StatFilterGroup {
             r#type: "count".to_string(),
             filters: self.all_stat_filters.clone(),
             value: Some(StatCountValue {
-                min: (self.active_count as i64 - 2).max(1),
+                min,
                 max: None,
             }),
         };
@@ -343,6 +347,16 @@ impl ModSearchPlan {
             },
             sort: TradeQuery::default_sort(),
         }
+    }
+
+    fn price_query(&self, smart_search: bool) -> (TradeQuery, QueryMode) {
+        let reduction = match (smart_search, self.active_count) {
+            (true, 4..=5) => 1,
+            (true, 6..=7) => 2,
+            (true, 8..) => 3,
+            _ => return (self.and_query(), QueryMode::Similar),
+        };
+        (self.count_query((self.active_count - reduction) as i64), QueryMode::Relaxed)
     }
 }
 
@@ -371,7 +385,7 @@ impl PriceEstimator {
 
     /// Price check a parsed item against the given league using every mod.
     pub fn estimate(&self, item: &ParsedItem, league: &str) -> Result<PriceSummary, PriceError> {
-        self.estimate_with_mods(item, league, None, &BaseStatFilters::default(), true)
+        self.estimate_with_mods(item, league, None, &BaseStatFilters::default(), true, true)
     }
 
     /// Price check using only the mods at `selected_mod_indices` (indices into `item.all_mods()`).
@@ -384,13 +398,14 @@ impl PriceEstimator {
         selected_mod_indices: Option<&HashSet<usize>>,
         base_stats: &BaseStatFilters,
         filter_by_base: bool,
+        smart_search: bool,
     ) -> Result<PriceSummary, PriceError> {
         match item.rarity {
             Rarity::Currency | Rarity::Gem | Rarity::Unique | Rarity::Normal => {
                 self.estimate_exact(item, league, filter_by_base)
             }
             Rarity::Rare | Rarity::Waystone | Rarity::Magic => {
-                self.estimate_mod_search(item, league, selected_mod_indices, base_stats, filter_by_base)
+                self.estimate_mod_search(item, league, selected_mod_indices, base_stats, filter_by_base, smart_search)
             }
             _ => Err(PriceError::NotEnoughMods),
         }
@@ -654,6 +669,7 @@ impl PriceEstimator {
         selected_mod_indices: Option<&HashSet<usize>>,
         base_stats: &BaseStatFilters,
         filter_by_base: bool,
+        smart_search: bool,
     ) -> Result<PriceSummary, PriceError> {
         let mut plan = self.build_mod_search_plan(item, selected_mod_indices, base_stats)?;
         Self::apply_base_filter(&mut plan.search_type, item, filter_by_base);
@@ -671,14 +687,8 @@ impl PriceEstimator {
             plan.conversion.pseudo_ids
         ));
 
-        // First attempt: AND all mods
-        let (results, mode) = self.run_mod_search(
-            &plan,
-            &item.name,
-            "Relaxed search",
-            |query| self.search_and_fetch(query, league),
-            |result| result.total,
-        )?;
+        let (query, mode) = plan.price_query(smart_search);
+        let results = self.search_and_fetch(&query, league)?;
 
         Ok(Self::build_summary(
             results,
@@ -803,10 +813,10 @@ impl PriceEstimator {
         if !Self::should_relax(total(&first), plan.active_count) {
             return Ok((first, QueryMode::Similar));
         }
-        // Relaxed: use "count" mode — at least N-2 mods
+        // Relaxed: use "count" mode — at least N-1 mods
         log(&format!(
             "{log_prefix}: {item_name} min={} mods",
-            (plan.active_count as i64 - 2).max(1)
+            (plan.active_count as i64 - 1).max(1)
         ));
         let relaxed = search(&plan.relaxed_query())?;
         Ok((relaxed, QueryMode::Relaxed))
@@ -1438,8 +1448,57 @@ mod tests {
         let relaxed_query = plan.relaxed_query();
         let relaxed_group = &relaxed_query.query.stats.as_ref().unwrap()[0];
         assert_eq!(relaxed_group.r#type, "count");
-        assert_eq!(relaxed_group.value.as_ref().unwrap().min, 1); // max(1, 1 - 2)
+        assert_eq!(relaxed_group.value.as_ref().unwrap().min, 1);
         assert_eq!(relaxed_group.filters.len(), 1);
+    }
+
+    #[test]
+    fn relaxed_query_requires_all_but_one_enabled_mod() {
+        let (estimator, _matcher) = test_estimator("relaxed-count");
+        let item = life_item(Rarity::Rare, "Ring", "Gold Ring", Some("Rings"));
+        let mut plan = estimator
+            .build_mod_search_plan(&item, None, &BaseStatFilters::default())
+            .unwrap();
+
+        for active_count in [4, 5, 10] {
+            plan.active_count = active_count;
+            let query = plan.relaxed_query();
+            let group = &query.query.stats.as_ref().unwrap()[0];
+            assert_eq!(group.value.as_ref().unwrap().min, active_count as i64 - 1);
+        }
+    }
+
+    #[test]
+    fn smart_search_selects_group_and_minimum_for_enabled_mod_count() {
+        let (estimator, _matcher) = test_estimator("smart-search-toggle");
+        let item = life_item(Rarity::Rare, "Ring", "Gold Ring", Some("Rings"));
+        let mut plan = estimator
+            .build_mod_search_plan(&item, None, &BaseStatFilters::default())
+            .unwrap();
+        for (active_count, expected_type, expected_min) in [
+            (0, "and", None),
+            (1, "and", None),
+            (3, "and", None),
+            (4, "count", Some(3)),
+            (5, "count", Some(4)),
+            (6, "count", Some(4)),
+            (7, "count", Some(5)),
+            (8, "count", Some(5)),
+            (9, "count", Some(6)),
+        ] {
+            plan.active_count = active_count;
+            let (query, mode) = plan.price_query(true);
+            let group = &query.query.stats.as_ref().unwrap()[0];
+            assert_eq!(group.r#type, expected_type);
+            assert_eq!(group.value.as_ref().map(|value| value.min), expected_min);
+            assert_eq!(mode, if expected_min.is_some() { QueryMode::Relaxed } else { QueryMode::Similar });
+
+            let (query, mode) = plan.price_query(false);
+            let group = &query.query.stats.as_ref().unwrap()[0];
+            assert_eq!(group.r#type, "and");
+            assert!(group.value.is_none());
+            assert_eq!(mode, QueryMode::Similar);
+        }
     }
 
     #[test]

@@ -7,7 +7,7 @@ use poe2holder_core::{ItemParser, ParsedItem};
 
 use crate::backend::{AppState, BackendHandle, BaseStatFilters, PriceCheckPayload, PriceSummary};
 use crate::commerce::{load_price_history, PriceHistory, PriceSummaryView};
-use crate::controls::{ButtonKind, PoButton};
+use crate::controls::{ButtonKind, PoButton, PoSwitch};
 use crate::icons::{Icon, Icons};
 use crate::item_card::{ItemCard, ItemCardData, ItemCardModToggles, ItemCardStatEditor};
 use crate::item_kit::{
@@ -26,6 +26,7 @@ struct PriceCheckState {
     base_stat_filters: Signal<Vec<BaseStatFilter>>,
     filter_equipment_stats: Signal<bool>,
     filter_by_base: Signal<bool>,
+    smart_search: Signal<bool>,
     price_summary: Signal<Option<PriceSummary>>,
     is_loading: Signal<bool>,
     error: Signal<Option<String>>,
@@ -147,6 +148,7 @@ impl PriceCheckState {
             base_stat_filters,
             filter_equipment_stats,
             filter_by_base,
+            smart_search,
             mut price_summary,
             mut is_loading,
             mut error,
@@ -177,6 +179,7 @@ impl PriceCheckState {
             selected_mod_indices: Some(indices),
             base_stats,
             filter_by_base: filter_by_base(),
+            smart_search: smart_search(),
             league,
         };
         let backend = backend.clone();
@@ -247,6 +250,7 @@ pub fn PriceCheckTab(#[props(default)] backend: BackendHandle) -> Element {
         base_stat_filters,
         filter_equipment_stats: use_signal(|| true),
         filter_by_base: use_signal(|| true),
+        smart_search: use_signal(|| true),
         price_summary,
         is_loading,
         error,
@@ -381,31 +385,36 @@ pub fn PriceCheckTab(#[props(default)] backend: BackendHandle) -> Element {
                     mod_toggles,
                 }
                 if show_equipment_filter {
-                    label { class: "panel-equipment-toggle",
-                        input {
-                            r#type: "checkbox",
-                            checked: (state.filter_equipment_stats)(),
-                            onchange: move |event| {
-                                let mut signal = state.filter_equipment_stats;
-                                signal.set(event.checked());
-                                state.invalidate();
-                            },
-                        }
-                        "Filter by equipment stats"
+                    PoSwitch {
+                        label: "Filter by equipment stats",
+                        checked: (state.filter_equipment_stats)(),
+                        onchange: move |checked| {
+                            let mut signal = state.filter_equipment_stats;
+                            signal.set(checked);
+                            state.invalidate();
+                        },
                     }
                 }
                 if item.rarity != poe2holder_core::Rarity::Waystone && item.rarity != poe2holder_core::Rarity::Magic {
-                    label { class: "panel-equipment-toggle",
-                        input {
-                            r#type: "checkbox",
-                            checked: (state.filter_by_base)(),
-                            onchange: move |event| {
-                                let mut signal = state.filter_by_base;
-                                signal.set(event.checked());
-                                state.invalidate();
-                            },
-                        }
-                        "Filter by base"
+                    PoSwitch {
+                        label: "Filter by base",
+                        checked: (state.filter_by_base)(),
+                        onchange: move |checked| {
+                            let mut signal = state.filter_by_base;
+                            signal.set(checked);
+                            state.invalidate();
+                        },
+                    }
+                }
+                if requires_mod_selection(&item) {
+                    PoSwitch {
+                        label: "Smart search",
+                        checked: (state.smart_search)(),
+                        onchange: move |checked| {
+                            let mut signal = state.smart_search;
+                            signal.set(checked);
+                            state.invalidate();
+                        },
                     }
                 }
                 PoButton {

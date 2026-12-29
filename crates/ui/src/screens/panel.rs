@@ -13,7 +13,7 @@ use crate::backend::{
     PriceSummary,
 };
 use crate::commerce::{load_price_history, PriceHistory, PriceSummaryView};
-use crate::controls::{ButtonKind, PoButton};
+use crate::controls::{ButtonKind, PoButton, PoSwitch};
 use crate::icons::{Icon, Icons};
 use crate::item_card::{
     ItemCard, ItemCardData, ItemCardModToggles, ItemCardStatEditor,
@@ -55,6 +55,7 @@ struct PricePanelState {
     base_stats: Signal<Vec<BaseStatFilter>>,
     filter_equipment_stats: Signal<bool>,
     filter_by_base: Signal<bool>,
+    smart_search: Signal<bool>,
     needs_accessibility: Signal<bool>,
     league: Signal<String>,
     history: Signal<PriceHistory>,
@@ -136,6 +137,7 @@ impl PricePanelState {
             selected_mod_indices: Some(indices),
             base_stats: self.equipment_filters(),
             filter_by_base: (self.filter_by_base)(),
+            smart_search: (self.smart_search)(),
             league: (self.league)(),
         };
         let backend = backend.clone();
@@ -253,6 +255,7 @@ pub fn PriceCheckPanel(#[props(default)] backend: BackendHandle) -> Element {
         base_stats: use_signal(|| BaseStatFilter::hydrated(None)),
         filter_equipment_stats: use_signal(|| true),
         filter_by_base: use_signal(|| true),
+        smart_search: use_signal(|| true),
         needs_accessibility: use_signal(|| false),
         league: use_signal(|| "Standard".to_string()),
         history: use_signal(PriceHistory::default),
@@ -361,29 +364,36 @@ pub fn PriceCheckPanel(#[props(default)] backend: BackendHandle) -> Element {
         });
         if show_equipment_filter {
             content.push(rsx! {
-                label { class: "panel-equipment-toggle",
-                    input {
-                        r#type: "checkbox",
-                        checked: filter_equipment_stats,
-                        onchange: move |event| state.set_filter_equipment_stats(event.checked()),
-                    }
-                    "Filter by equipment stats"
+                PoSwitch {
+                    label: "Filter by equipment stats",
+                    checked: filter_equipment_stats,
+                    onchange: move |checked| state.set_filter_equipment_stats(checked),
                 }
             });
         }
         if item.rarity != poe2holder_core::Rarity::Waystone && item.rarity != poe2holder_core::Rarity::Magic {
             content.push(rsx! {
-                label { class: "panel-equipment-toggle",
-                    input {
-                        r#type: "checkbox",
-                        checked: (state.filter_by_base)(),
-                        onchange: move |event| {
-                            let mut signal = state.filter_by_base;
-                            signal.set(event.checked());
-                            state.invalidate();
-                        },
-                    }
-                    "Filter by base"
+                PoSwitch {
+                    label: "Filter by base",
+                    checked: (state.filter_by_base)(),
+                    onchange: move |checked| {
+                        let mut signal = state.filter_by_base;
+                        signal.set(checked);
+                        state.invalidate();
+                    },
+                }
+            });
+        }
+        if requires_mod_selection(&item) {
+            content.push(rsx! {
+                PoSwitch {
+                    label: "Smart search",
+                    checked: (state.smart_search)(),
+                    onchange: move |checked| {
+                        let mut signal = state.smart_search;
+                        signal.set(checked);
+                        state.invalidate();
+                    },
                 }
             });
         }

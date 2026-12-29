@@ -15,6 +15,25 @@ fn next_id(prefix: &str) -> String {
     format!("{prefix}-{}", NEXT_ID.fetch_add(1, Ordering::Relaxed))
 }
 
+/// A compact, keyboard-accessible switch for price-check options.
+#[component]
+pub fn PoSwitch(label: String, checked: bool, onchange: EventHandler<bool>) -> Element {
+    rsx! {
+        button {
+            r#type: "button",
+            class: "panel-equipment-toggle",
+            role: "switch",
+            "aria-checked": if checked { "true" } else { "false" },
+            onclick: move |_| onchange.call(!checked),
+            span { class: if checked { "panel-switch panel-switch--on" } else { "panel-switch" },
+                "aria-hidden": "true",
+                span { class: "panel-switch__knob" }
+            }
+            span { "{label}" }
+        }
+    }
+}
+
 /// `PoButtonKind`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum ButtonKind {

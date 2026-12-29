@@ -129,7 +129,7 @@ pub struct BaseStatFilters {
     pub spirit: Option<RangeFilter>,
 }
 
-/// `price_check` payload: `{item, selectedModIndices, baseStats, filterByBase, league}`.
+/// `price_check` payload: `{item, selectedModIndices, baseStats, filterByBase, smartSearch, league}`.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct PriceCheckPayload {
@@ -140,6 +140,8 @@ pub struct PriceCheckPayload {
     pub base_stats: BaseStatFilters,
     #[serde(default = "default_filter_by_base")]
     pub filter_by_base: bool,
+    #[serde(default = "default_filter_by_base")]
+    pub smart_search: bool,
     pub league: String,
 }
 
@@ -724,9 +726,13 @@ mod tests {
         .unwrap();
         assert!(omitted.selected_mod_indices.is_none());
         assert!(omitted.filter_by_base);
+        assert!(omitted.smart_search);
         let mut value = serde_json::to_value(&omitted).unwrap();
         value["filterByBase"] = false.into();
-        assert!(!serde_json::from_value::<PriceCheckPayload>(value).unwrap().filter_by_base);
+        value["smartSearch"] = false.into();
+        let decoded = serde_json::from_value::<PriceCheckPayload>(value).unwrap();
+        assert!(!decoded.filter_by_base);
+        assert!(!decoded.smart_search);
         let base = serde_json::to_value(&omitted.base_stats).unwrap();
         assert_eq!(base["dps"]["min"], 10.0);
         assert!(base["dps"].get("max").is_none());

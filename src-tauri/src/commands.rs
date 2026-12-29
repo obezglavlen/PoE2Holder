@@ -328,6 +328,7 @@ pub fn price_check(
             &payload.league,
             selected.as_ref(),
             &base_stats,
+            payload.filter_by_base,
         )
         .map_err(|error| {
             log(&format!("Search failed: {error}"));

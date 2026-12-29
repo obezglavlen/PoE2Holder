@@ -54,6 +54,7 @@ struct PricePanelState {
     enabled_mods: Signal<HashSet<usize>>,
     base_stats: Signal<Vec<BaseStatFilter>>,
     filter_equipment_stats: Signal<bool>,
+    filter_by_base: Signal<bool>,
     needs_accessibility: Signal<bool>,
     league: Signal<String>,
     history: Signal<PriceHistory>,
@@ -134,6 +135,7 @@ impl PricePanelState {
             item: item.clone(),
             selected_mod_indices: Some(indices),
             base_stats: self.equipment_filters(),
+            filter_by_base: (self.filter_by_base)(),
             league: (self.league)(),
         };
         let backend = backend.clone();
@@ -250,6 +252,7 @@ pub fn PriceCheckPanel(#[props(default)] backend: BackendHandle) -> Element {
         enabled_mods: use_signal(HashSet::new),
         base_stats: use_signal(|| BaseStatFilter::hydrated(None)),
         filter_equipment_stats: use_signal(|| true),
+        filter_by_base: use_signal(|| true),
         needs_accessibility: use_signal(|| false),
         league: use_signal(|| "Standard".to_string()),
         history: use_signal(PriceHistory::default),
@@ -365,6 +368,22 @@ pub fn PriceCheckPanel(#[props(default)] backend: BackendHandle) -> Element {
                         onchange: move |event| state.set_filter_equipment_stats(event.checked()),
                     }
                     "Filter by equipment stats"
+                }
+            });
+        }
+        if item.rarity != poe2holder_core::Rarity::Waystone && item.rarity != poe2holder_core::Rarity::Magic {
+            content.push(rsx! {
+                label { class: "panel-equipment-toggle",
+                    input {
+                        r#type: "checkbox",
+                        checked: (state.filter_by_base)(),
+                        onchange: move |event| {
+                            let mut signal = state.filter_by_base;
+                            signal.set(event.checked());
+                            state.invalidate();
+                        },
+                    }
+                    "Filter by base"
                 }
             });
         }

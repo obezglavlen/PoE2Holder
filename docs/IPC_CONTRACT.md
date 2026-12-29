@@ -197,6 +197,7 @@ older JSON with only `gamePath`/`logPath`/`prefixPath` still deserialises (`conf
   "item": { /* ParsedItem */ },
   "selectedModIndices": [0, 1, 2],
   "baseStats": { "dps": { "min": 100, "max": 140 }, "ar": { "min": 500 } },
+  "filterByBase": true,
   "league": "Standard"
 }
 ```
@@ -208,6 +209,7 @@ older JSON with only `gamePath`/`logPath`/`prefixPath` still deserialises (`conf
   crafted, fractured, enchant, rune order). `null`/omitted = all mods.
 - `baseStats: BaseStatFilters` — `{ dps?, pdps?, edps?, ar?, ev?, es?, crit?, aps?, ward?,
   block?, spirit? }`, each a `{ min?: number, max?: number }` range; omitted = unset.
+- `filterByBase: boolean` — include the base item type in the trade query; omitted defaults to true. Waystones use their category and tier instead.
 - `league: string`
 
 ### `PriceSummary` (returned by `price_check`)

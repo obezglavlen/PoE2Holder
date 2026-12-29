@@ -24,6 +24,8 @@ struct PriceCheckState {
     parsed_item: Signal<Option<ParsedItem>>,
     enabled_mod_indices: Signal<HashSet<usize>>,
     base_stat_filters: Signal<Vec<BaseStatFilter>>,
+    filter_equipment_stats: Signal<bool>,
+    filter_by_base: Signal<bool>,
     price_summary: Signal<Option<PriceSummary>>,
     is_loading: Signal<bool>,
     error: Signal<Option<String>>,
@@ -143,6 +145,8 @@ impl PriceCheckState {
             parsed_item,
             enabled_mod_indices,
             base_stat_filters,
+            filter_equipment_stats,
+            filter_by_base,
             mut price_summary,
             mut is_loading,
             mut error,
@@ -155,7 +159,11 @@ impl PriceCheckState {
         let league = league();
         let mut indices: Vec<usize> = enabled_mod_indices().into_iter().collect();
         indices.sort_unstable();
-        let base_stats = BaseStatFilters::from_rows(&base_stat_filters());
+        let base_stats = if filter_equipment_stats() {
+            BaseStatFilters::from_rows(&base_stat_filters())
+        } else {
+            BaseStatFilters::default()
+        };
 
         let generation = search_generation() + 1;
         search_generation.set(generation);
@@ -168,6 +176,7 @@ impl PriceCheckState {
             item: item.clone(),
             selected_mod_indices: Some(indices),
             base_stats,
+            filter_by_base: filter_by_base(),
             league,
         };
         let backend = backend.clone();
@@ -236,6 +245,8 @@ pub fn PriceCheckTab(#[props(default)] backend: BackendHandle) -> Element {
         parsed_item,
         enabled_mod_indices,
         base_stat_filters,
+        filter_equipment_stats: use_signal(|| true),
+        filter_by_base: use_signal(|| true),
         price_summary,
         is_loading,
         error,
@@ -316,11 +327,12 @@ pub fn PriceCheckTab(#[props(default)] backend: BackendHandle) -> Element {
                 on_toggle: EventHandler::new(on_toggle_mod),
                 on_set_all: EventHandler::new(on_set_all_mods),
             });
-            let stat_editor = ItemCardStatEditor {
+            let show_equipment_filter = requires_mod_selection(&item) && !base_indices.is_empty();
+            let stat_editor = (show_equipment_filter && (state.filter_equipment_stats)()).then(|| ItemCardStatEditor {
                 filters: base_stat_filters(),
                 indices: base_indices,
                 on_change: on_base_change,
-            };
+            });
             let results: Element = if loading {
                 rsx! {
                     div {
@@ -365,8 +377,36 @@ pub fn PriceCheckTab(#[props(default)] backend: BackendHandle) -> Element {
             rsx! {
                 ItemCard {
                     data: ItemCardData::from_parsed(&item),
-                    stat_editor: Some(stat_editor),
+                    stat_editor,
                     mod_toggles,
+                }
+                if show_equipment_filter {
+                    label { class: "panel-equipment-toggle",
+                        input {
+                            r#type: "checkbox",
+                            checked: (state.filter_equipment_stats)(),
+                            onchange: move |event| {
+                                let mut signal = state.filter_equipment_stats;
+                                signal.set(event.checked());
+                                state.invalidate();
+                            },
+                        }
+                        "Filter by equipment stats"
+                    }
+                }
+                if item.rarity != poe2holder_core::Rarity::Waystone && item.rarity != poe2holder_core::Rarity::Magic {
+                    label { class: "panel-equipment-toggle",
+                        input {
+                            r#type: "checkbox",
+                            checked: (state.filter_by_base)(),
+                            onchange: move |event| {
+                                let mut signal = state.filter_by_base;
+                                signal.set(event.checked());
+                                state.invalidate();
+                            },
+                        }
+                        "Filter by base"
+                    }
                 }
                 PoButton {
                     kind: ButtonKind::Primary,

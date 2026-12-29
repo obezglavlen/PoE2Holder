@@ -371,7 +371,7 @@ impl PriceEstimator {
 
     /// Price check a parsed item against the given league using every mod.
     pub fn estimate(&self, item: &ParsedItem, league: &str) -> Result<PriceSummary, PriceError> {
-        self.estimate_with_mods(item, league, None, &BaseStatFilters::default())
+        self.estimate_with_mods(item, league, None, &BaseStatFilters::default(), true)
     }
 
     /// Price check using only the mods at `selected_mod_indices` (indices into `item.all_mods()`).
@@ -383,13 +383,14 @@ impl PriceEstimator {
         league: &str,
         selected_mod_indices: Option<&HashSet<usize>>,
         base_stats: &BaseStatFilters,
+        filter_by_base: bool,
     ) -> Result<PriceSummary, PriceError> {
         match item.rarity {
             Rarity::Currency | Rarity::Gem | Rarity::Unique | Rarity::Normal => {
-                self.estimate_exact(item, league)
+                self.estimate_exact(item, league, filter_by_base)
             }
             Rarity::Rare | Rarity::Waystone | Rarity::Magic => {
-                self.estimate_mod_search(item, league, selected_mod_indices, base_stats)
+                self.estimate_mod_search(item, league, selected_mod_indices, base_stats, filter_by_base)
             }
             _ => Err(PriceError::NotEnoughMods),
         }
@@ -462,14 +463,15 @@ impl PriceEstimator {
         }
     }
 
-    fn estimate_exact(&self, item: &ParsedItem, league: &str) -> Result<PriceSummary, PriceError> {
+    fn estimate_exact(&self, item: &ParsedItem, league: &str, filter_by_base: bool) -> Result<PriceSummary, PriceError> {
         log(&format!(
             "Exact search: {} ({}) league={league}",
             item.name,
             item.rarity.as_str()
         ));
 
-        let query = Self::exact_query(item);
+        let mut query = Self::exact_query(item);
+        Self::apply_base_filter(&mut query.query.r#type, item, filter_by_base);
         let results = self.search_and_fetch(&query, league)?;
         Ok(Self::build_summary(
             results,
@@ -633,14 +635,28 @@ impl PriceEstimator {
         })
     }
 
+    fn apply_base_filter(search_type: &mut Option<String>, item: &ParsedItem, enabled: bool) {
+        // Magic items expose their affixed display name, not a reliable base type.
+        if enabled && item.rarity == Rarity::Magic {
+            return;
+        }
+        *search_type = if enabled && item.rarity != Rarity::Waystone {
+            Some(item.base_type.clone())
+        } else {
+            None
+        };
+    }
+
     fn estimate_mod_search(
         &self,
         item: &ParsedItem,
         league: &str,
         selected_mod_indices: Option<&HashSet<usize>>,
         base_stats: &BaseStatFilters,
+        filter_by_base: bool,
     ) -> Result<PriceSummary, PriceError> {
-        let plan = self.build_mod_search_plan(item, selected_mod_indices, base_stats)?;
+        let mut plan = self.build_mod_search_plan(item, selected_mod_indices, base_stats)?;
+        Self::apply_base_filter(&mut plan.search_type, item, filter_by_base);
         log(&format!(
             "Mod search: {} league={league} type={} rarity={} category={} filters={:?} pseudo={:?}",
             item.name,
@@ -1364,6 +1380,23 @@ mod tests {
         assert_eq!(filters.ilvl.as_ref().unwrap().max, Some(78.0));
         item.item_level = None;
         assert!(PriceEstimator::exact_query(&item).query.filters.unwrap().type_filters.unwrap().filters.ilvl.is_none());
+    }
+
+    #[test]
+    fn price_check_base_filter_controls_trade_type() {
+        let item = ParsedItem::new(Rarity::Rare, "Doom Loop", "Gold Ring");
+        let mut search_type = None;
+        PriceEstimator::apply_base_filter(&mut search_type, &item, true);
+        assert_eq!(search_type.as_deref(), Some("Gold Ring"));
+        PriceEstimator::apply_base_filter(&mut search_type, &item, false);
+        assert_eq!(search_type, None);
+
+        let waystone = ParsedItem::new(Rarity::Waystone, "Waystone", "Waystone (Tier 15)");
+        PriceEstimator::apply_base_filter(&mut search_type, &waystone, true);
+        assert_eq!(search_type, None);
+        let magic = ParsedItem::new(Rarity::Magic, "Shining Ring", "Shining Ring");
+        PriceEstimator::apply_base_filter(&mut search_type, &magic, true);
+        assert_eq!(search_type, None);
     }
 
     #[test]

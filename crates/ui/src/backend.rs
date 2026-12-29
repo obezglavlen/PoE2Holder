@@ -1166,6 +1166,7 @@ mod tests {
             item,
             selected_mod_indices: Some(vec![0]),
             base_stats: BaseStatFilters::default(),
+            filter_by_base: true,
             league: "Standard".to_string(),
         };
         let summary = block_on(backend.price_check(payload.clone())).unwrap();

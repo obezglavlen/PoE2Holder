@@ -59,8 +59,8 @@ Outputs (ad-hoc signed via `bundle.macOS.signingIdentity: "-"`, not notarized):
 
 - App: `target/release/bundle/macos/PoE2 Holder.app`
 
-To ship it, copy the `.app` into the repo-root `dist/` folder (gitignored) and, if a DMG is
-wanted, build one without Finder automation:
+For local testing, copy the `.app` into the repo-root `dist/` folder (gitignored) and, if a DMG
+is wanted, build one without Finder automation:
 
 ```sh
 mkdir -p dist
@@ -84,9 +84,24 @@ wasm32 target + `dioxus-cli` 0.7.10 + `tauri-cli` 2.13.1, then runs `cargo tauri
 matrix (Tauri builds the frontend via `beforeBuildCommand`), packages each `.dmg` (from the `.app` via `hdiutil`) into `dist/`, and uploads them as the
 `poe2holder-macos-arm64` and `poe2holder-macos-x86_64` artifacts.
 
-The app is ad-hoc signed (no Developer ID / notarization), so users still need right-click →
-Open or to strip quarantine. Only the arm64 bundle has been built and verified locally; the
-x86_64 bundle and the workflow itself have not been run here.
+Release builds require a **Developer ID Application** certificate and its private key. Export
+the identity as a password-protected `.p12`, base64 encode it (`base64 -i certificate.p12` on
+macOS), and configure these GitHub Actions settings:
+
+- Secrets `APPLE_CERTIFICATE` (the base64-encoded `.p12`) and `APPLE_CERTIFICATE_PASSWORD`.
+- Variables `APPLE_SIGNING_IDENTITY` (the full certificate name, beginning with
+  `Developer ID Application:`) and `APPLE_TEAM_ID` (the 10-character Apple team ID).
+
+Keep the private key secure and use the same Apple team and bundle identifier for future releases.
+The workflow fails without this configuration and verifies each app's signature and team before
+packaging. The Tauri updater signing key is separate and remains necessary. Release bundles are
+not notarized by this configuration, so downloaded apps may still require right-click → Open.
+
+macOS Accessibility grants depend on the app's code identity. Existing ad-hoc signed releases
+cannot carry their grant over to the first Developer ID signed release: after installing it, remove
+any stale PoE2 Holder entry in System Settings → Privacy & Security → Accessibility, then grant
+permission again. Later updates signed by the same team should retain the grant. Ad-hoc local builds
+can still require permission again on each rebuild.
 
 ## Windows (local)
 

@@ -76,7 +76,7 @@ impl Icons {
 #[component]
 pub fn Icon(
     name: Icons,
-    #[props(default = 14)] size: u32,
+    #[props(default = 16)] size: u32,
     #[props(default)] class: String,
 ) -> Element {
     let cls = format!("po-icon {} {class}", name.class());
@@ -165,7 +165,7 @@ pub fn Icon(
             view_box: "0 0 24 24",
             fill: "none",
             stroke: "currentColor",
-            stroke_width: "1.6",
+            stroke_width: "1.5",
             stroke_linecap: "round",
             stroke_linejoin: "round",
             "aria-hidden": "true",

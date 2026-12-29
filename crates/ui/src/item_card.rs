@@ -432,14 +432,14 @@ pub fn ItemCard(
     }
     if let Some(quality) = data.quality {
         if quality > 0 {
-            meta_parts.push((format!("Q +{quality}%"), THEME.text_secondary));
+            meta_parts.push((format!("Quality +{quality}%"), THEME.text_secondary));
         }
     }
     if data.unidentified {
         meta_parts.push(("Unidentified".to_string(), THEME.text_secondary));
     }
     if data.corrupted {
-        meta_parts.push(("CORRUPTED".to_string(), THEME.danger));
+        meta_parts.push(("Corrupted".to_string(), THEME.danger));
     }
 
     let (stat_cells, stat_filters, stat_change) = match stat_editor {
@@ -480,14 +480,13 @@ pub fn ItemCard(
                         kind: ButtonKind::Quiet,
                         compact: true,
                         onclick: move |_| on_set_all.call(true),
-                        "Select All"
+                        "Select all"
                     }
-                    span { class: "mods-list__dot", "·" }
                     PoButton {
                         kind: ButtonKind::Quiet,
                         compact: true,
                         onclick: move |_| on_set_all.call(false),
-                        "Deselect All"
+                        "Deselect all"
                     }
                 }
             }
@@ -499,9 +498,11 @@ pub fn ItemCard(
         div {
             class: "rarity-panel item-card {compact_class}",
             style: "--rarity-ink: {ink};",
-            div { class: "item-card__name", "{data.name}" }
-            if !data.base_type.is_empty() && data.base_type != data.name {
-                div { class: "item-card__base-type", "{data.base_type}" }
+            div { class: "item-card__heading",
+                div { class: "item-card__name", "{data.name}" }
+                if !data.base_type.is_empty() && data.base_type != data.name {
+                    div { class: "item-card__base-type", "{data.base_type}" }
+                }
             }
             if !meta_parts.is_empty() {
                 div { class: "item-card__meta",
@@ -513,8 +514,10 @@ pub fn ItemCard(
                     }
                 }
             }
-            if !stat_cells.is_empty() {
+            if !stat_cells.is_empty() || !mod_groups.is_empty() {
                 OrnamentRule {}
+            }
+            if !stat_cells.is_empty() {
                 {base_stat_grid(&stat_cells, &stat_filters, stat_change, sort.as_ref())}
             }
             if !mod_groups.is_empty() {
@@ -591,7 +594,7 @@ pub fn ItemCard(
                                                         if let Some(direction) = active {
                                                             Icon {
                                                                 name: sort_direction_icon(direction),
-                                                                size: 11,
+                                                                size: 16,
                                                                 class: "mod-row__sort-icon".to_string(),
                                                             }
                                                         }

@@ -1,8 +1,6 @@
 //! Shared commerce kit (port of the result/listing/league parts of `UI/ItemComponents.swift`
 //! and a minimal SVG port of `UI/PriceHistoryView.swift`).
 
-use std::sync::atomic::{AtomicU64, Ordering};
-
 use dioxus::prelude::*;
 use poe2holder_core::{ParsedItem, Rarity};
 
@@ -18,8 +16,6 @@ use crate::item_card::{
 use crate::item_kit::{format_price, PoErrorBanner};
 use crate::primitives::{PoPlaque, SectionRule};
 use crate::trade_query_editor::{extra_listing_mods, SortDirection};
-
-static NEXT_GRADIENT: AtomicU64 = AtomicU64::new(1);
 
 /// Menu picker for the trade league, always including the current selection (`LeaguePicker`).
 #[component]
@@ -197,23 +193,22 @@ pub fn PriceHistoryView(
     #[props(default)] currency_name: String,
     #[props(default)] compact: bool,
 ) -> Element {
-    let grad_id = use_hook(|| format!("po-history-grad-{}", NEXT_GRADIENT.fetch_add(1, Ordering::Relaxed)));
     let compact_class = if compact { "price-history--compact" } else { "" };
     if points.is_empty() {
         return rsx! {
             div { class: "price-history {compact_class}",
-                SectionRule { title: "Price History" }
-                span { class: "price-history__empty", "No price history yet." }
+                SectionRule { title: "Price history" }
+                span { class: "price-history__empty", "No price history yet" }
             }
         };
     }
 
     const W: f64 = 320.0;
-    let h = if compact { 90.0 } else { 112.0 };
-    let pad_l = 4.0;
-    let pad_r = 40.0;
+    let h = if compact { 96.0 } else { 128.0 };
+    let pad_l = 24.0;
+    let pad_r = 52.0;
     let pad_t = 8.0;
-    let pad_b = 18.0;
+    let pad_b = 20.0;
     let plot_w = W - pad_l - pad_r;
     let plot_h = h - pad_t - pad_b;
     let bottom_y = pad_t + plot_h;
@@ -272,7 +267,8 @@ pub fn PriceHistoryView(
         let day = |time: f64| (time.floor() as i64).div_euclid(86_400);
         day(points[0].time) == day(points[n - 1].time)
     };
-    let x_indices = [0usize, n / 2, n - 1];
+    let mut x_indices = vec![0, n / 2, n - 1];
+    x_indices.dedup();
     let x_grid: Vec<(f64, String)> = x_indices
         .iter()
         .map(|&index| {
@@ -290,24 +286,13 @@ pub fn PriceHistoryView(
 
     rsx! {
         div { class: "price-history {compact_class}",
-            SectionRule { title: "Price History" }
+            SectionRule { title: "Price history" }
             div { class: "po-well price-history__chart",
                 svg {
                     class: "price-history__svg",
                     view_box: "0 0 320 {svg_h}",
                     role: "img",
                     "aria-label": "Price history chart",
-                    defs {
-                        linearGradient {
-                            id: "{grad_id}",
-                            x1: "0",
-                            y1: "0",
-                            x2: "0",
-                            y2: "1",
-                            stop { offset: "0%", stop_color: "var(--accent)", stop_opacity: "0.28" }
-                            stop { offset: "100%", stop_color: "var(--accent)", stop_opacity: "0.02" }
-                        }
-                    }
                     for (y, _, label) in y_grid.iter() {
                         line {
                             class: "price-history__grid",
@@ -341,7 +326,7 @@ pub fn PriceHistoryView(
                         }
                     }
                     if !area_path.is_empty() {
-                        path { d: "{area_path}", fill: "url(#{grad_id})", stroke: "none" }
+                        path { d: "{area_path}", fill: "var(--accent)", fill_opacity: "0.08", stroke: "none" }
                     }
                     if !line_path.is_empty() && n > 1 {
                         path { class: "price-history__line", d: "{line_path}" }
@@ -429,7 +414,7 @@ pub fn ListingRowView(
                             disabled: trade_busy,
                             aria_label: Some("Open this listing's exact search on pathofexile2.com".to_string()),
                             onclick: move |_| on_open_trade.call(()),
-                            Icon { name: Icons::Safari, size: 10 }
+                            Icon { name: Icons::Safari, size: 16 }
                             "Trade"
                         }
                     }
@@ -440,7 +425,7 @@ pub fn ListingRowView(
                             "aria-label": "Copy whisper",
                             title: if is_copied { "Whisper copied" } else { "Copy whisper" },
                             onclick: copy_click,
-                            Icon { name: if is_copied { Icons::Checkmark } else { Icons::DocOnDoc }, size: 13 }
+                            Icon { name: if is_copied { Icons::Checkmark } else { Icons::DocOnDoc }, size: 16 }
                         }
                     }
                 }
@@ -512,7 +497,7 @@ pub fn PriceSummaryView(
     let compact_class = if compact { "price-summary--compact" } else { "" };
     let headline: Option<(String, String, String)> = if let Some(median) = summary.median_price {
         Some((
-            "Median Price".to_string(),
+            "Median price".to_string(),
             format_price(median),
             summary.currency_label.to_lowercase(),
         ))
@@ -589,29 +574,29 @@ pub fn PriceSummaryView(
             }
             if summary.failed_fetch_batches > 0 {
                 span { class: "text-warning", role: "status",
-                    "Partial results. Some listings failed to load. Select Search Trade to retry."
+                    "Some listings failed to load. Select Search trade to try again."
                 }
             }
             div { class: "price-summary__actions",
                 PoButton {
                     kind: ButtonKind::Secondary,
                     onclick: trade_click,
-                    Icon { name: Icons::Safari, size: 12 }
+                    Icon { name: Icons::Safari, size: 16 }
                     "Open in Trade"
                 }
                 if let Some(on_add) = on_add_to_live_search {
                     PoButton {
                         kind: ButtonKind::Secondary,
                         compact: true,
-                        aria_label: Some("Add to the Live Search tab".to_string()),
+                        aria_label: Some("Add to the Live search tab".to_string()),
                         onclick: move |_| on_add.call(()),
-                        Icon { name: Icons::RadioWaves, size: 12 }
-                        "Live Search"
+                        Icon { name: Icons::RadioWaves, size: 16 }
+                        "Live search"
                     }
                 }
             }
             if !visible_results.is_empty() {
-                span { class: "listings-heading", "Cheapest Listings" }
+                span { class: "listings-heading", "Cheapest listings" }
                 div { class: "po-well listings-well",
                     for result in visible_results {
                         ListingRowView {
@@ -632,7 +617,7 @@ pub fn PriceSummaryView(
                     PriceHistoryView { points, currency_name, compact }
                 },
                 PriceHistory::Failed(message) => rsx! {
-                    SectionRule { title: "Price History" }
+                    SectionRule { title: "Price history" }
                     PoErrorBanner { message }
                 },
             }
@@ -681,7 +666,7 @@ pub fn TradeListingCard(
                     if let Some(direction) = direction {
                         Icon {
                             name: sort_direction_icon(direction),
-                            size: 10,
+                            size: 16,
                             class: "item-card__sort-icon".to_string(),
                         }
                     }
@@ -718,7 +703,7 @@ pub fn TradeListingCard(
                             disabled: trade_busy,
                             aria_label: Some("Open this listing's search on pathofexile2.com".to_string()),
                             onclick: move |_| on_open_trade.call(()),
-                            Icon { name: Icons::Safari, size: 10 }
+                            Icon { name: Icons::Safari, size: 16 }
                             "Trade"
                         }
                     }

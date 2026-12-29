@@ -292,11 +292,11 @@ if (el) {{
             .max()
             .unwrap_or(0);
         let min_w = ((longest as f64) * 8.0 + 24.0).max(120.0);
-        let list_h = ((options.len() as f64) * 26.0).min(240.0);
+        let list_h = ((options.len() as f64) * 32.0).min(240.0);
         let (left, top, width) = match rect() {
             None => (8.0, 40.0, min_w),
             Some(r) => {
-                let width = r.width.max(min_w);
+                let width = r.width.max(min_w).min(r.viewport_width - 16.0);
                 let left = if r.left + width > r.viewport_width - 4.0 {
                     (r.viewport_width - width - 8.0).max(8.0)
                 } else {
@@ -379,7 +379,7 @@ if (el) {{
                 onclick: toggle,
                 onkeydown: onkeydown,
                 span { class: "po-select__value", "{trigger_text}" }
-                Icon { name: Icons::ChevronDown, size: 10, class: chevron_class.to_string() }
+                Icon { name: Icons::ChevronDown, size: 16, class: chevron_class.to_string() }
             }
             {menu}
         }

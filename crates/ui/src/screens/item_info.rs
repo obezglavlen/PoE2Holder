@@ -9,7 +9,7 @@ use poe2holder_core::{ItemParser, ParsedItem};
 use crate::backend::{AppState, BackendHandle};
 use crate::controls::{ButtonKind, PoButton};
 use crate::icons::{Icon, Icons};
-use crate::item_kit::{ItemDetailsCard, PoEmptyState, PoErrorBanner};
+use crate::item_kit::{ItemDetailsCard, ItemPastePrompt, PoErrorBanner};
 
 const CLIPBOARD_EMPTY: &str = "Clipboard is empty. Copy an item in-game first.";
 const CLIPBOARD_INVALID: &str = "Clipboard does not contain a valid PoE2 item.";
@@ -101,13 +101,9 @@ pub fn ItemInfoTab(#[props(default)] backend: BackendHandle) -> Element {
             };
             rsx! {
                 {banner}
-                PoEmptyState {
-                    message: "Copy an item in Path of Exile 2, then press Paste".to_string(),
-                    hint: format!(
-                        "Or press {} over an item in-game",
-                        if app_state().is_windows { app_state().item_check_hotkey.display_for_windows() } else { app_state().item_check_hotkey.display_string() }
-                    ),
-                    class: "item-info__empty".to_string(),
+                ItemPastePrompt {
+                    hotkey: app_state().item_check_hotkey,
+                    is_windows: app_state().is_windows,
                 }
             }
         }
@@ -124,9 +120,9 @@ pub fn ItemInfoTab(#[props(default)] backend: BackendHandle) -> Element {
                     "Clear"
                 }
                 PoButton {
-                    kind: ButtonKind::Secondary,
+                    kind: ButtonKind::Primary,
                     onclick: on_paste,
-                    Icon { name: Icons::DocOnClipboard, size: 13 }
+                    Icon { name: Icons::DocOnClipboard, size: 16 }
                     "Paste"
                 }
             }

@@ -110,10 +110,7 @@ const SETTINGS_STYLE: &str = r#"
   min-height: 0;
   overflow-y: auto;
   overscroll-behavior: contain;
-  scrollbar-width: none;
-}
-.settings__body::-webkit-scrollbar {
-  display: none;
+  scrollbar-width: thin;
 }
 /* The clear-cache confirmation lives inside the settings body, below the tab strip. */
 .settings__body .po-modal {
@@ -128,28 +125,28 @@ const SETTINGS_STYLE: &str = r#"
   display: flex;
   flex-direction: column;
   gap: 16px;
-  padding: 14px;
+  padding: 16px;
 }
 .settings__panel {
   display: flex;
   flex-direction: column;
   gap: 12px;
-  padding: 14px;
+  padding: 16px;
 }
 .settings__panel--tight {
-  gap: 10px;
+  gap: 12px;
 }
 .settings__panel-title {
   color: var(--text-primary);
   font-family: var(--font-serif);
-  font-size: 14px;
+  font-size: 16px;
   font-weight: 600;
 }
 .settings__path-well {
   display: flex;
   align-items: center;
   gap: 8px;
-  padding: 10px;
+  padding: 12px;
 }
 .settings__path-icon {
   flex: none;
@@ -162,13 +159,13 @@ const SETTINGS_STYLE: &str = r#"
 .settings__path-text {
   display: flex;
   flex-direction: column;
-  gap: 2px;
+  gap: 4px;
   min-width: 0;
 }
 .settings__path-title {
   color: var(--text-primary);
   font-family: var(--font-sans);
-  font-size: 12.5px;
+  font-size: 14px;
   font-weight: 500;
 }
 .settings__path-value {
@@ -179,7 +176,7 @@ const SETTINGS_STYLE: &str = r#"
   overflow-wrap: anywhere;
   color: var(--text-secondary);
   font-family: var(--font-sans);
-  font-size: 11px;
+  font-size: 13px;
 }
 .settings__path-log {
   overflow: hidden;
@@ -187,7 +184,7 @@ const SETTINGS_STYLE: &str = r#"
   white-space: nowrap;
   color: var(--text-muted);
   font-family: var(--font-sans);
-  font-size: 10px;
+  font-size: 13px;
 }
 .settings__path-empty {
   display: flex;
@@ -195,7 +192,7 @@ const SETTINGS_STYLE: &str = r#"
   gap: 8px;
   color: var(--text-secondary);
   font-family: var(--font-sans);
-  font-size: 12px;
+  font-size: 14px;
 }
 .settings__actions {
   display: flex;
@@ -209,11 +206,11 @@ const SETTINGS_STYLE: &str = r#"
   gap: 8px;
   color: var(--text-secondary);
   font-family: var(--font-sans);
-  font-size: 11px;
+  font-size: 13px;
 }
 .settings__scanning-spinner {
-  width: 6.4px;
-  height: 6.4px;
+  width: 8px;
+  height: 8px;
 }
 .settings__result {
   display: flex;
@@ -224,10 +221,10 @@ const SETTINGS_STYLE: &str = r#"
   width: 100%;
   padding: 8px;
   border: 1px solid var(--border-subtle);
-  border-radius: 3px;
+  border-radius: 4px;
   background: var(--well);
   text-align: left;
-  cursor: default;
+  cursor: pointer;
   transition:
     background-color 90ms ease-out,
     border-color 90ms ease-out;
@@ -242,13 +239,13 @@ const SETTINGS_STYLE: &str = r#"
 .settings__result-text {
   display: flex;
   flex-direction: column;
-  gap: 2px;
+  gap: 4px;
   min-width: 0;
 }
 .settings__result-title {
   color: var(--text-primary);
   font-family: var(--font-sans);
-  font-size: 11px;
+  font-size: 13px;
 }
 .settings__result-path {
   overflow: hidden;
@@ -256,7 +253,7 @@ const SETTINGS_STYLE: &str = r#"
   white-space: nowrap;
   color: var(--text-secondary);
   font-family: var(--font-sans);
-  font-size: 10px;
+  font-size: 13px;
 }
 .settings__result-check {
   flex: none;
@@ -265,7 +262,7 @@ const SETTINGS_STYLE: &str = r#"
 .settings__error {
   color: var(--corrupted);
   font-family: var(--font-sans);
-  font-size: 11px;
+  font-size: 13px;
   line-height: 1.35;
   overflow-wrap: anywhere;
 }
@@ -277,7 +274,7 @@ const SETTINGS_STYLE: &str = r#"
 .settings__league-label {
   color: var(--text-secondary);
   font-family: var(--font-sans);
-  font-size: 12px;
+  font-size: 14px;
 }
 .settings__league-field {
   width: 160px;
@@ -287,7 +284,7 @@ const SETTINGS_STYLE: &str = r#"
   margin: 0;
   color: var(--text-secondary);
   font-family: var(--font-sans);
-  font-size: 11px;
+  font-size: 13px;
   line-height: 1.4;
 }
 .settings__secure {
@@ -299,7 +296,7 @@ const SETTINGS_STYLE: &str = r#"
 .settings__saved {
   color: var(--success);
   font-family: var(--font-sans);
-  font-size: 11px;
+  font-size: 13px;
 }
 
 /* HotkeyEditor */
@@ -317,36 +314,38 @@ const SETTINGS_STYLE: &str = r#"
 .hotkey-editor__titles {
   display: flex;
   flex-direction: column;
-  gap: 2px;
+  gap: 4px;
   min-width: 0;
 }
 .hotkey-editor__title {
   color: var(--text-primary);
-  font-family: var(--font-system);
-  font-size: 11px;
+  font-family: var(--font-sans);
+  font-size: 13px;
   font-weight: 600;
 }
 .hotkey-editor__subtitle {
   color: var(--text-secondary);
-  font-family: var(--font-system);
-  font-size: 10px;
+  font-family: var(--font-sans);
+  font-size: 13px;
   line-height: 1.3;
 }
 .hotkey-editor__display {
   flex: none;
-  padding: 3px 8px;
-  border-radius: 5px;
+  padding: 4px 8px;
+  border: 1px solid var(--border);
+  border-radius: 4px;
   background: var(--well);
   color: var(--accent);
-  font-family: var(--font-mono);
-  font-size: 10px;
-  font-weight: 600;
+  font-family: var(--font-sans);
+  font-size: 13px;
+  font-weight: 500;
   white-space: nowrap;
 }
 .hotkey-editor__controls {
   display: flex;
   align-items: center;
   gap: 8px;
+  flex-wrap: wrap;
 }
 .hotkey-editor__mods {
   display: flex;
@@ -354,7 +353,7 @@ const SETTINGS_STYLE: &str = r#"
   gap: 4px;
 }
 .hotkey-editor__key {
-  width: 70px;
+  width: 72px;
 }
 .hotkey-chip {
   display: inline-flex;
@@ -362,16 +361,16 @@ const SETTINGS_STYLE: &str = r#"
   justify-content: center;
   box-sizing: border-box;
   min-width: 24px;
-  height: 22px;
-  padding: 0 6px;
+  height: 28px;
+  padding: 0 8px;
   border: 1px solid color-mix(in srgb, var(--bevel) 70%, transparent);
-  border-radius: 2px;
+  border-radius: 4px;
   background: var(--well);
   color: var(--text-secondary);
-  font-family: var(--font-system);
-  font-size: 12px;
+  font-family: var(--font-sans);
+  font-size: 14px;
   line-height: 1;
-  cursor: default;
+  cursor: pointer;
   transition:
     background-color 90ms ease-out,
     border-color 90ms ease-out,
@@ -394,23 +393,23 @@ const SETTINGS_STYLE: &str = r#"
   justify-content: space-between;
   gap: 8px;
   width: 100%;
-  padding: 0;
+  padding: 4px 0;
   border: none;
   background: transparent;
   color: var(--text-primary);
   font-family: var(--font-sans);
-  font-size: 12px;
+  font-size: 14px;
   text-align: left;
-  cursor: default;
+  cursor: pointer;
 }
 .settings__switch {
   position: relative;
   flex: none;
   box-sizing: border-box;
-  width: 26px;
-  height: 14px;
+  width: 36px;
+  height: 20px;
   border: 1px solid color-mix(in srgb, var(--bevel) 70%, transparent);
-  border-radius: 7px;
+  border-radius: 10px;
   background: var(--well);
   transition:
     background-color 90ms ease-out,
@@ -418,20 +417,20 @@ const SETTINGS_STYLE: &str = r#"
 }
 .settings__switch--on {
   border-color: var(--accent);
-  background: linear-gradient(var(--gold-fill-top), var(--gold-fill-bottom));
+  background: var(--accent);
 }
 .settings__switch-knob {
   position: absolute;
-  top: 1.5px;
-  left: 1.5px;
-  width: 9px;
-  height: 9px;
+  top: 3px;
+  left: 3px;
+  width: 12px;
+  height: 12px;
   border-radius: 50%;
   background: var(--text-muted);
   transition: transform 90ms ease-out, background-color 90ms ease-out;
 }
 .settings__switch--on .settings__switch-knob {
-  transform: translateX(12px);
+  transform: translateX(16px);
   background: var(--ink);
 }
 .settings__row {
@@ -443,11 +442,11 @@ const SETTINGS_STYLE: &str = r#"
 .settings__row-label {
   color: var(--text-secondary);
   font-family: var(--font-sans);
-  font-size: 12px;
+  font-size: 14px;
 }
 .settings__status {
   font-family: var(--font-sans);
-  font-size: 12px;
+  font-size: 14px;
   font-weight: 500;
 }
 .settings__status--granted {
@@ -459,7 +458,7 @@ const SETTINGS_STYLE: &str = r#"
 .settings__note {
   color: var(--text-muted);
   font-family: var(--font-sans);
-  font-size: 10.5px;
+  font-size: 13px;
   line-height: 1.35;
 }
 
@@ -467,18 +466,18 @@ const SETTINGS_STYLE: &str = r#"
 .settings__cache-meta {
   display: flex;
   flex-direction: column;
-  gap: 2px;
+  gap: 4px;
   min-width: 0;
 }
 .settings__cache-label {
   color: var(--text-secondary);
   font-family: var(--font-sans);
-  font-size: 11px;
+  font-size: 13px;
 }
 .settings__cache-value {
   color: var(--text-primary);
   font-family: var(--font-sans);
-  font-size: 11px;
+  font-size: 13px;
 }
 .settings__cache-dir {
   overflow: hidden;
@@ -492,10 +491,10 @@ const SETTINGS_STYLE: &str = r#"
 }
 .settings__rules {
   margin: 0;
-  padding: 14px;
+  padding: 16px;
   color: var(--text-secondary);
   font-family: var(--font-sans);
-  font-size: 11px;
+  font-size: 13px;
   line-height: 1.45;
   white-space: pre-line;
 }
@@ -513,13 +512,13 @@ const SETTINGS_STYLE: &str = r#"
   flex: none;
   align-items: center;
   gap: 8px;
-  padding: 10px;
+  padding: 12px;
   background: var(--surface-high);
 }
 .settings__log-truncation {
   color: var(--text-secondary);
   font-family: var(--font-sans);
-  font-size: 10.5px;
+  font-size: 13px;
 }
 .settings__log-spacer {
   flex: 1 1 0;
@@ -531,21 +530,22 @@ const SETTINGS_STYLE: &str = r#"
   background: var(--border);
 }
 .settings__log-empty {
+  flex: 1;
   padding: 40px 0;
   background: var(--surface);
   color: var(--text-muted);
   font-family: var(--font-sans);
-  font-size: 11px;
+  font-size: 13px;
   text-align: center;
 }
 .settings__log-text {
   flex: 1 1 auto;
   margin: 0;
-  padding: 10px;
+  padding: 12px;
   background: var(--surface);
   color: var(--text-primary);
   font-family: var(--font-mono);
-  font-size: 10.5px;
+  font-size: 12px;
   line-height: 1.45;
   text-align: left;
   white-space: pre-wrap;
@@ -647,9 +647,9 @@ pub fn SettingsView(
                 }
                 PoModal {
                     open: show_clear_confirmation(),
-                    title: "Clear Cache?",
+                    title: "Clear cache?",
                     message: "This will remove all cached trade data, price checks, and currency rates. Nothing is lost — it will be re-fetched as needed.",
-                    confirm_label: "Clear All",
+                    confirm_label: "Clear all",
                     destructive: true,
                     onconfirm: on_confirm_clear,
                     oncancel: on_cancel_clear,
@@ -802,7 +802,7 @@ pub fn GameSettingsView(#[props(default)] backend: BackendHandle) -> Element {
             div { class: "settings__path-empty",
                 Icon {
                     name: Icons::ExclamationmarkTriangleFill,
-                    size: 14,
+                    size: 16,
                     class: "settings__warning-icon".to_string(),
                 }
                 span { "No game location configured" }
@@ -857,7 +857,7 @@ pub fn GameSettingsView(#[props(default)] backend: BackendHandle) -> Element {
                     if selected {
                         Icon {
                             name: Icons::CheckmarkCircleFill,
-                            size: 14,
+                            size: 16,
                             class: "settings__result-check".to_string(),
                         }
                     }
@@ -878,7 +878,7 @@ pub fn GameSettingsView(#[props(default)] backend: BackendHandle) -> Element {
             SectionRule { title: "Path of Exile 2" }
 
             div { class: "po-panel settings__panel",
-                span { class: "settings__panel-title", "Game Location" }
+                span { class: "settings__panel-title", "Game location" }
                 {configured}
                 div { class: "settings__actions",
                     PoButton {
@@ -890,7 +890,7 @@ pub fn GameSettingsView(#[props(default)] backend: BackendHandle) -> Element {
                     PoButton {
                         kind: ButtonKind::Secondary,
                         onclick: on_browse,
-                        "Browse..."
+                        "Browse"
                     }
                     if has_game_path {
                         PoButton {
@@ -1173,7 +1173,7 @@ pub fn AccountSettingsView(#[props(default)] backend: BackendHandle) -> Element 
 
     rsx! {
         div { class: "settings__section",
-            SectionRule { title: "Path of Exile Account" }
+            SectionRule { title: "Path of Exile account" }
 
             div { class: "po-panel settings__panel settings__panel--tight",
                 span { class: "settings__panel-title", "POESESSID" }
@@ -1286,10 +1286,10 @@ pub fn HotkeySettingsView(#[props(default)] backend: BackendHandle) -> Element {
             });
         }
     };
-    let on_price_save = save("priceCheck", "Price Check", price_hotkey);
-    let on_quick_save = save("quickTrade", "Quick Trade Search", quick_trade_hotkey);
-    let on_item_save = save("itemCheck", "Item Check", item_check_hotkey);
-    let on_waystone_save = save("waystoneCheck", "Waystone Check", waystone_check_hotkey);
+    let on_price_save = save("priceCheck", "Price check", price_hotkey);
+    let on_quick_save = save("quickTrade", "Quick trade search", quick_trade_hotkey);
+    let on_item_save = save("itemCheck", "Item check", item_check_hotkey);
+    let on_waystone_save = save("waystoneCheck", "Waystone check", waystone_check_hotkey);
 
     let backend_auto_copy = backend.clone();
     let on_toggle_auto_copy = move |_| {
@@ -1355,14 +1355,14 @@ pub fn HotkeySettingsView(#[props(default)] backend: BackendHandle) -> Element {
 
     rsx! {
         div { class: "settings__section",
-            SectionRule { title: "Global Hotkeys" }
+            SectionRule { title: "Global hotkeys" }
             if !auto_copy_supported() {
                 span { class: "settings__note", "Copy the item in-game with Ctrl+C, then press a hotkey to read it from the clipboard." }
             }
 
             div { class: "po-panel settings__panel",
                 HotkeyEditor {
-                    title: "Price Check",
+                    title: "Price check",
                     subtitle: "Reads the clipboard, opens the floating panel and searches all mods",
                     settings: price_hotkey(),
                     is_windows: is_windows(),
@@ -1372,7 +1372,7 @@ pub fn HotkeySettingsView(#[props(default)] backend: BackendHandle) -> Element {
             }
             div { class: "po-panel settings__panel",
                 HotkeyEditor {
-                    title: "Quick Trade Search",
+                    title: "Quick trade search",
                     subtitle: "Opens the floating panel without searching so you can pick mods",
                     settings: quick_trade_hotkey(),
                     is_windows: is_windows(),
@@ -1382,7 +1382,7 @@ pub fn HotkeySettingsView(#[props(default)] backend: BackendHandle) -> Element {
             }
             div { class: "po-panel settings__panel",
                 HotkeyEditor {
-                    title: "Item Check",
+                    title: "Item check",
                     subtitle: "Opens a floating breakdown for the copied item",
                     settings: item_check_hotkey(),
                     is_windows: is_windows(),
@@ -1392,7 +1392,7 @@ pub fn HotkeySettingsView(#[props(default)] backend: BackendHandle) -> Element {
             }
             div { class: "po-panel settings__panel",
                 HotkeyEditor {
-                    title: "Waystone Check",
+                    title: "Waystone check",
                     subtitle: "Opens a floating analysis for the copied waystone",
                     settings: waystone_check_hotkey(),
                     is_windows: is_windows(),
@@ -1433,7 +1433,7 @@ pub fn HotkeySettingsView(#[props(default)] backend: BackendHandle) -> Element {
                         PoButton {
                             kind: ButtonKind::Secondary,
                             onclick: on_open_accessibility,
-                            "Open Accessibility Settings"
+                            "Open accessibility settings"
                         }
                         PoButton {
                             kind: ButtonKind::Secondary,
@@ -1503,15 +1503,15 @@ fn ControllerSettingsView(backend: BackendHandle) -> Element {
             busy.set(false);
         });
     });
-    let actions = [("priceCheck", "Price Check"), ("quickTrade", "Quick Trade Search"), ("itemCheck", "Item Check"), ("waystoneCheck", "Waystone Check"), ("closePanel", "Close Floating Panel")];
+    let actions = [("priceCheck", "Price check"), ("quickTrade", "Quick trade search"), ("itemCheck", "Item check"), ("waystoneCheck", "Waystone check"), ("closePanel", "Close floating panel")];
     rsx! {
-        SectionRule { title: "Controller Shortcuts" }
+        SectionRule { title: "Controller shortcuts" }
         p { class: "settings__note", "Shortcuts work while Path of Exile 2 is focused. Controller buttons are also sent to the game." }
         p { class: "settings__note", "In floating panels, use the D-pad to select controls, A (Cross) to activate, X (Square) to paste, and Y (Triangle) to search trade. Use the sticks to scroll. Configured shortcuts take priority." }
         p { class: "settings__note", "Select Record, then hold the combination and release a button. Input availability depends on the controller and Steam Input." }
         p { class: "settings__note", "On macOS, controller shortcuts require Accessibility access to identify the focused game window. Auto-copy sends keyboard input and may change controller selection." }
         p { class: "settings__note", if devices().is_empty() { "No controller detected." } else { "Connected: {devices().join(\", \" )}" } }
-        button { r#type: "button", disabled: busy(), onclick: move |_| refresh.call(()), "Refresh controllers" }
+        button { class: "po-btn po-btn--secondary po-btn--compact", r#type: "button", disabled: busy(), onclick: move |_| refresh.call(()), "Refresh controllers" }
         if let Some(message) = error() { div { class: "settings__error", role: "alert", "{message}" } }
         for (which, title) in actions {
             div { class: "po-panel settings__panel",
@@ -1519,8 +1519,8 @@ fn ControllerSettingsView(backend: BackendHandle) -> Element {
                     span { class: "hotkey-editor__title", "{title}" }
                     span { class: "hotkey-editor__display", "{bindings().get(which).map(|binding| binding.0.iter().cloned().collect::<Vec<_>>().join(\" + \" )).unwrap_or_else(|| \"Not set\".to_owned())}" }
                     div { class: "hotkey-editor__controls",
-                        button { r#type: "button", disabled: busy(), onclick: move |_| record.call(which), if busy() { "Waiting…" } else { "Record" } }
-                        button { r#type: "button", disabled: busy() || !bindings().contains_key(which), onclick: move |_| clear.call(which), "Clear" }
+                        button { class: "po-btn po-btn--secondary po-btn--compact", r#type: "button", disabled: busy(), onclick: move |_| record.call(which), if busy() { "Waiting…" } else { "Record" } }
+                        button { class: "po-btn po-btn--secondary po-btn--compact", r#type: "button", disabled: busy() || !bindings().contains_key(which), onclick: move |_| clear.call(which), "Clear" }
                     }
                 }
             }
@@ -1682,7 +1682,7 @@ pub fn CacheSettingsView(
 
     rsx! {
         div { class: "settings__section",
-            SectionRule { title: "Cache Management" }
+            SectionRule { title: "Cache management" }
 
             div { class: "po-panel settings__panel settings__panel--tight",
                 div { class: "settings__cache-meta",
@@ -1697,12 +1697,12 @@ pub fn CacheSettingsView(
                     PoButton {
                         kind: ButtonKind::Destructive,
                         onclick: move |_| on_clear_request.call(()),
-                        "Clear All Cache"
+                        "Clear all cache"
                     }
                 }
             }
 
-            SectionRule { title: "Cache Rules" }
+            SectionRule { title: "Cache rules" }
 
             p { class: "po-panel settings__rules", {CACHE_RULES} }
         }
@@ -1803,7 +1803,7 @@ pub fn LogViewerView(#[props(default)] backend: BackendHandle) -> Element {
                     kind: ButtonKind::Destructive,
                     compact: true,
                     onclick: on_clear,
-                    "Clear Log"
+                    "Clear log"
                 }
             }
             div { class: "settings__log-divider" }

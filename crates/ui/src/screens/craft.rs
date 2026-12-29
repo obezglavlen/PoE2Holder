@@ -231,8 +231,8 @@ fn RecipeListView(recipes: Vec<CraftRecipe>, on_select: EventHandler<CraftRecipe
                         kind: ButtonKind::Secondary,
                         class: "craft__use".to_string(),
                         onclick: move |_| on_select.call(recipe_for_click.clone()),
-                        Icon { name: Icons::Checkmark, size: 13 }
-                        "Use This Recipe"
+                        Icon { name: Icons::Checkmark, size: 16 }
+                        "Use recipe"
                     }
                 }
             }
@@ -240,7 +240,7 @@ fn RecipeListView(recipes: Vec<CraftRecipe>, on_select: EventHandler<CraftRecipe
         .collect();
     rsx! {
         div { class: "craft__list",
-            SectionRule { title: "Matching Recipes".to_string() }
+            SectionRule { title: "Matching recipes".to_string() }
             for card in cards {
                 {card}
             }
@@ -303,7 +303,7 @@ fn RecipeDetailView(
                         onclick: move |_| on_toggle_step.call(order),
                         Icon {
                             name: if done { Icons::CheckmarkCircleFill } else { Icons::Circle },
-                            size: 20,
+                            size: 16,
                         }
                     }
                     div { class: "craft-step__body",
@@ -326,14 +326,14 @@ fn RecipeDetailView(
                 kind: ButtonKind::Quiet,
                 class: "craft__back".to_string(),
                 onclick: move |_| on_back.call(()),
-                Icon { name: Icons::ChevronLeft, size: 13 }
-                "Back to Recipes"
+                Icon { name: Icons::ChevronLeft, size: 16 }
+                "Back to recipes"
             }
             span { class: "craft__detail-name", "{name}" }
             span { class: "craft__detail-desc", "{description}" }
             if let Some(cost_text) = cost_text {
                 div { class: "craft__cost",
-                    span { class: "craft__cost-label", "Estimated Cost:" }
+                    span { class: "craft__cost-label", "Estimated cost" }
                     span { class: "craft__cost-value", "{cost_text}" }
                 }
             }
@@ -347,9 +347,9 @@ fn RecipeDetailView(
             if complete {
                 div { class: "craft__complete",
                     span { class: "craft__complete-icon",
-                        Icon { name: Icons::CheckmarkSealFill, size: 34 }
+                        Icon { name: Icons::CheckmarkSealFill, size: 16 }
                     }
-                    span { class: "craft__complete-text", "Craft Complete!" }
+                    span { class: "craft__complete-text", "Craft complete" }
                 }
             }
             if let Some(notes) = notes {
@@ -459,7 +459,7 @@ pub fn CraftTab(#[props(default)] backend: BackendHandle) -> Element {
             div { class: "craft__empty",
                 PoEmptyState {
                     message: "Paste an item to find matching crafting recipes".to_string(),
-                    hint: "Or browse all recipes below — paste is optional".to_string(),
+                    hint: "You can also browse all recipes below".to_string(),
                 }
             }
             if !recipes.is_empty() {
@@ -485,9 +485,9 @@ pub fn CraftTab(#[props(default)] backend: BackendHandle) -> Element {
                     "Clear"
                 }
                 PoButton {
-                    kind: ButtonKind::Secondary,
+                    kind: ButtonKind::Primary,
                     onclick: on_paste,
-                    Icon { name: Icons::DocOnClipboard, size: 13 }
+                    Icon { name: Icons::DocOnClipboard, size: 16 }
                     "Paste"
                 }
             }

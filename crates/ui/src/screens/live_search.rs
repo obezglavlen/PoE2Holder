@@ -131,7 +131,7 @@ pub fn LiveSearchTab(#[props(default)] backend: BackendHandle) -> Element {
     rsx! {
         div { class: "screen live-search",
             div { class: "live-search__header",
-                SectionRule { title: format!("Live Searches ({count})") }
+                SectionRule { title: format!("Live searches ({count})") }
                 PoButton {
                     kind: ButtonKind::Quiet,
                     compact: true,
@@ -143,7 +143,7 @@ pub fn LiveSearchTab(#[props(default)] backend: BackendHandle) -> Element {
             if current_entries.is_empty() {
                 PoEmptyState {
                     message: "No live searches yet".to_string(),
-                    hint: "Run a search in Price Check or the Trade tab and press Live Search.".to_string(),
+                    hint: "Search in Price check or Trade, then select Live search".to_string(),
                     class: "live-search__empty".to_string(),
                 }
             } else {
@@ -472,7 +472,7 @@ fn LiveSearchEntryCard(
             })
             .collect();
         rsx! {
-            SectionRule { title: format!("New Listings ({live_count})") }
+            SectionRule { title: format!("New listings ({live_count})") }
             div { class: "live-search__listings",
                 for card in cards {
                     {card}
@@ -534,7 +534,7 @@ fn LiveSearchEntryCard(
                     compact: true,
                     aria_label: Some("Remove live search".to_string()),
                     onclick: on_remove,
-                    Icon { name: Icons::Xmark, size: 10 }
+                    Icon { name: Icons::Xmark, size: 16 }
                 }
             }
             if let Some(message) = import_error() {
@@ -867,7 +867,7 @@ fn LiveSearchEditView(
     rsx! {
         PoSheet {
             class: "po-sheet--trade".to_string(),
-            title: "Edit Live Search".to_string(),
+            title: "Edit live search".to_string(),
             subtitle: entry.config.display_title(),
             on_close,
             div { class: "po-sheet__body po-sheet__body--trade",
@@ -962,7 +962,7 @@ fn LiveSearchItemEditView(
     rsx! {
         PoSheet {
             class: "po-sheet--item".to_string(),
-            title: "Edit Live Search".to_string(),
+            title: "Edit live search".to_string(),
             subtitle: entry.config.display_title(),
             on_close,
             div { class: "po-sheet__body po-sheet__body--item",

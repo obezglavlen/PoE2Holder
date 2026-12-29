@@ -4,7 +4,9 @@ use std::cell::Cell;
 use std::rc::Rc;
 
 use dioxus::prelude::*;
-use poe2holder_core::{ItemParser, ParsedItem, Severity, WaystoneAnalysis, WaystoneAnalyzer};
+use poe2holder_core::{
+    ItemParser, JuiceLevel, ParsedItem, Severity, WaystoneAnalysis, WaystoneAnalyzer, WaystoneModFlag,
+};
 
 use crate::backend::BackendHandle;
 use crate::controls::{sleep_ms, ButtonKind, PoButton};
@@ -108,15 +110,15 @@ pub fn WaystonesTab(#[props(default)] backend: BackendHandle) -> Element {
     } else if parsed_item().is_some() {
         rsx! {
             PoEmptyState {
-                message: "Not recognized as a Waystone".to_string(),
+                message: "Copy a waystone and try again".to_string(),
                 class: "waystones__empty waystones__empty--not-waystone".to_string(),
             }
         }
     } else {
         rsx! {
             PoEmptyState {
-                message: "Copy a Waystone in Path of Exile 2, then press Paste".to_string(),
-                hint: "Hover over a Waystone in game and press Ctrl+C".to_string(),
+                message: "Copy a waystone, then select Paste".to_string(),
+                hint: "Hover over a waystone in game and press Ctrl+C".to_string(),
                 class: "waystones__empty".to_string(),
             }
         }
@@ -132,9 +134,9 @@ pub fn WaystonesTab(#[props(default)] backend: BackendHandle) -> Element {
                     "Clear"
                 }
                 PoButton {
-                    kind: ButtonKind::Secondary,
+                    kind: ButtonKind::Primary,
                     onclick: on_paste,
-                    Icon { name: Icons::DocOnClipboard, size: 13 }
+                    Icon { name: Icons::DocOnClipboard, size: 16 }
                     "Paste"
                 }
             }
@@ -161,7 +163,7 @@ fn severity_icon_and_color(severity: Severity) -> (Icons, &'static str) {
 
 fn info_badge(label: &str, value: String, color: &str) -> Element {
     rsx! {
-        div { key: "{label}", class: "po-well waystone-badge",
+        div { key: "{label}", class: "waystone-badge",
             span { class: "waystone-badge__value", style: "color: {color};", "{value}" }
             span { class: "waystone-badge__label", "{label}" }
         }
@@ -176,14 +178,18 @@ pub fn WaystoneDetailView(ws: WaystoneAnalysis, #[props(default)] backend: Backe
     let mut copy_token = use_signal(|| 0u64);
 
     let risk_color = format!("#{}", ws.risk_level.color());
-    let juice_color = format!("#{}", ws.juice_level.color());
+    let juice_color = if ws.juice_level == JuiceLevel::None {
+        THEME.text_muted.to_string()
+    } else {
+        format!("#{}", ws.juice_level.color())
+    };
 
     let mut row1: Vec<Element> = Vec::new();
     if let Some(tier) = ws.tier {
         row1.push(info_badge("Tier", tier.to_string(), THEME.accent));
     }
     if let Some(area) = ws.area_level {
-        row1.push(info_badge("Area Level", area.to_string(), THEME.text_primary));
+        row1.push(info_badge("Area level", area.to_string(), THEME.text_primary));
     }
     if ws.corrupted {
         row1.push(info_badge("Status", "Corrupted".to_string(), THEME.corrupted));
@@ -196,53 +202,23 @@ pub fn WaystoneDetailView(ws: WaystoneAnalysis, #[props(default)] backend: Backe
         row2.push(info_badge("Rarity", format!("{rarity}%"), THEME.rare));
     }
     if let Some(pack) = ws.pack_size {
-        row2.push(info_badge("Pack Size", format!("{pack}%"), THEME.magic));
+        row2.push(info_badge("Pack size", format!("{pack}%"), THEME.magic));
     }
     if let Some(drop) = ws.drop_chance {
-        row2.push(info_badge("Drop Chance", format!("{drop}%"), THEME.accent));
+        row2.push(info_badge("Drop chance", format!("{drop}%"), THEME.accent));
     }
     let mut row3: Vec<Element> = Vec::new();
     if let Some(effectiveness) = ws.monster_effectiveness {
-        row3.push(info_badge("Magic Mons", format!("{effectiveness}%"), THEME.magic));
+        row3.push(info_badge("Monster effectiveness", format!("{effectiveness}%"), THEME.magic));
     }
     if let Some(monster_rarity) = ws.monster_rarity {
-        row3.push(info_badge("Rare Mons", format!("{monster_rarity}%"), THEME.rare));
+        row3.push(info_badge("Monster rarity", format!("{monster_rarity}%"), THEME.rare));
     }
     if let Some(revives) = ws.revives {
         row3.push(info_badge("Revives", revives.to_string(), THEME.corrupted));
     }
 
-    let mod_rows: Vec<Element> = ws
-        .mods
-        .iter()
-        .enumerate()
-        .map(|(index, flag)| {
-            let (icon, color) = severity_icon_and_color(flag.severity);
-            let text_color = if flag.severity == Severity::Info {
-                THEME.text_secondary
-            } else {
-                THEME.text_primary
-            };
-            let explanation = flag.explanation.clone();
-            let text = flag.text.clone();
-            rsx! {
-                div { key: "{index}", class: "waystone-mod",
-                    span { class: "waystone-mod__icon", style: "color: {color};",
-                        Icon { name: icon, size: 13 }
-                    }
-                    div { class: "waystone-mod__body",
-                        span {
-                            class: "waystone-mod__text",
-                            style: "color: {text_color};",
-                            "{text}"
-                        }
-                        span { class: "waystone-mod__explanation", "{explanation}" }
-                    }
-                }
-            }
-        })
-        .collect();
-
+    let warnings = ws.mods.iter().filter(|flag| flag.severity != Severity::Info).collect::<Vec<_>>();
     let regex = ws.regex_search.clone();
     let regex_for_copy = regex.clone();
     let on_copy = move |_| {
@@ -266,7 +242,7 @@ pub fn WaystoneDetailView(ws: WaystoneAnalysis, #[props(default)] backend: Backe
     rsx! {
         div { class: "waystone-detail",
             div { class: "waystone-detail__wells",
-                div { class: "po-well waystone-well",
+                div { class: "waystone-well",
                     span { class: "waystone-well__label", "Risk" }
                     span {
                         class: "waystone-well__value",
@@ -274,7 +250,7 @@ pub fn WaystoneDetailView(ws: WaystoneAnalysis, #[props(default)] backend: Backe
                         "{ws.risk_level.raw_value()}"
                     }
                 }
-                div { class: "po-well waystone-well",
+                div { class: "waystone-well",
                     span { class: "waystone-well__label", "Juice" }
                     span {
                         class: "waystone-well__value",
@@ -306,25 +282,25 @@ pub fn WaystoneDetailView(ws: WaystoneAnalysis, #[props(default)] backend: Backe
                 }
             }
 
-            if !ws.warnings.is_empty() {
+            if !warnings.is_empty() {
                 SectionRule { title: "Warnings".to_string() }
-                for (index, warning) in ws.warnings.iter().enumerate() {
-                    div { key: "warning-{index}", class: "waystone-detail__warning", "{warning}" }
+                for (index, flag) in warnings.into_iter().enumerate() {
+                    WaystoneMod { key: "warning-{index}", flag: flag.clone(), warning: true }
                 }
             }
 
             SectionRule { title: format!("Modifiers ({})", ws.mods.len()) }
-            if mod_rows.is_empty() {
+            if ws.mods.is_empty() {
                 span { class: "waystone-detail__no-mods", "No modifiers" }
             } else {
-                for row in mod_rows {
-                    {row}
+                for (index, flag) in ws.mods.iter().enumerate() {
+                    WaystoneMod { key: "mod-{index}", flag: flag.clone() }
                 }
             }
 
             if !regex.is_empty() {
                 div { class: "waystone-regex",
-                    SectionRule { title: "Stash Search Regex".to_string() }
+                    SectionRule { title: "Stash search regex".to_string() }
                     div { class: "po-well waystone-regex__text", "{regex}" }
                     PoButton {
                         kind: ButtonKind::Secondary,
@@ -332,15 +308,36 @@ pub fn WaystoneDetailView(ws: WaystoneAnalysis, #[props(default)] backend: Backe
                         onclick: on_copy,
                         Icon {
                             name: if copied() { Icons::Checkmark } else { Icons::DocOnDoc },
-                            size: 13,
+                            size: 16,
                         }
                         if copied() {
-                            "Copied!"
+                            "Copied"
                         } else {
-                            "Copy Regex"
+                            "Copy regex"
                         }
                     }
                 }
+            }
+        }
+    }
+}
+
+#[component]
+fn WaystoneMod(flag: WaystoneModFlag, #[props(default)] warning: bool) -> Element {
+    let (icon, color) = severity_icon_and_color(flag.severity);
+    let class = if warning {
+        "waystone-mod waystone-mod--warning"
+    } else {
+        "waystone-mod"
+    };
+    rsx! {
+        div { class,
+            span { class: "waystone-mod__icon", style: "color: {color};",
+                Icon { name: icon }
+            }
+            div { class: "waystone-mod__body",
+                span { class: "waystone-mod__text", "{flag.text}" }
+                span { class: "waystone-mod__explanation", "{flag.explanation}" }
             }
         }
     }

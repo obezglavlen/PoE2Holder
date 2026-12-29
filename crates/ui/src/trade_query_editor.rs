@@ -1063,7 +1063,7 @@ pub fn TradeNamePanel(item_name: String, on_input: EventHandler<String>) -> Elem
         div { class: "po-panel trade-query-panel",
             SectionRule { title: "Item" }
             div { class: "trade-query-row",
-                span { class: "trade-query-label", "Name / Type" }
+                span { class: "trade-query-label", "Name or type" }
                 PoField {
                     class: "trade-query-name-field".to_string(),
                     aria_label: "Item name or base type".to_string(),
@@ -1074,7 +1074,7 @@ pub fn TradeNamePanel(item_name: String, on_input: EventHandler<String>) -> Elem
             }
             span {
                 class: "trade-query-hint",
-                "Exact item name or base type (e.g. Exalted Orb, Astramentis, Gold Ring)."
+                "Enter the exact item name or base type"
             }
         }
     }
@@ -1344,7 +1344,7 @@ for (;;) {
             "aria-label": "Choose stat",
             PoField {
                 aria_label: "Search stats".to_string(),
-                placeholder: "Search stats...".to_string(),
+                placeholder: "Search stats".to_string(),
                 value: query(),
                 oninput: move |value| query.set(value),
             }
@@ -1376,7 +1376,7 @@ pub fn StatRowView(
         .stat
         .as_ref()
         .map(|stat| stat.text.clone())
-        .unwrap_or_else(|| "Choose stat...".to_string());
+        .unwrap_or_else(|| "Choose stat".to_string());
     let stat_type = row.stat.as_ref().and_then(|stat| stat.r#type.clone());
     let text_class = if has_stat {
         "stat-row__stat-text"
@@ -1409,7 +1409,7 @@ pub fn StatRowView(
                     StatTypeTag { r#type: stat_type }
                     Icon {
                         name: Icons::ChevronDown,
-                        size: 9,
+                        size: 16,
                         class: "stat-row__chevron".to_string(),
                     }
                 }
@@ -1419,7 +1419,7 @@ pub fn StatRowView(
                     class: "stat-row__remove".to_string(),
                     aria_label: Some("Remove stat".to_string()),
                     onclick: move |_| on_remove.call(()),
-                    Icon { name: Icons::Xmark, size: 10 }
+                    Icon { name: Icons::Xmark, size: 16 }
                 }
             }
             div { class: "stat-row__range",
@@ -1518,7 +1518,7 @@ pub fn TradeStatsPanel(
 
     rsx! {
         div { class: "po-panel trade-query-panel",
-            SectionRule { title: "Stats / Modifiers" }
+            SectionRule { title: "Stats / modifiers" }
             div { class: "trade-query-row",
                 span { class: "trade-query-label", "Match" }
                 div { class: "trade-stats__mode",
@@ -1556,8 +1556,8 @@ pub fn TradeStatsPanel(
                 compact: true,
                 class: "trade-stats__add".to_string(),
                 onclick: add_stat,
-                Icon { name: Icons::Plus, size: 12 }
-                "Add Stat"
+                Icon { name: Icons::Plus, size: 16 }
+                "Add stat"
             }
         }
     }

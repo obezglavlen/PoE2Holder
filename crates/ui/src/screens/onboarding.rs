@@ -1,4 +1,4 @@
-//! First-run onboarding (port of `UI/OnboardingView.swift`): fixed 480×520 window with the
+//! First-run onboarding (port of `UI/OnboardingView.swift`): responsive window with the
 //! title plate, automatic game discovery, manual path validation and the Continue footer.
 
 use std::cell::Cell;
@@ -8,7 +8,7 @@ use dioxus::prelude::*;
 
 use crate::backend::{BackendHandle, DiscoveryResult};
 use crate::controls::{ButtonKind, PoButton, PoField};
-use crate::primitives::{OrnamentRule, PoActivity, PoDiamond, SectionRule};
+use crate::primitives::{PoActivity, PoDiamond, SectionRule};
 
 const INVALID_GAME_PATH: &str =
     "Invalid game path. Make sure it contains PathOfExile2.exe or similar.";
@@ -42,51 +42,46 @@ const ONBOARDING_STYLE: &str = r#"
 .onboarding {
   display: flex;
   flex-direction: column;
-  width: 480px;
-  height: 520px;
+  width: 100%;
+  height: 100%;
   overflow: hidden;
-  background: radial-gradient(circle 420px at center, #16120D 40px, #0C0A08 230px, #060504 420px);
+  background: var(--background);
 }
 .onboarding__title {
-  flex: none;
   display: flex;
   flex-direction: column;
   align-items: center;
-  padding: 12px 28px 0;
-}
-.onboarding__title .ornament-rule {
-  align-self: stretch;
+  gap: 4px;
+  justify-content: flex-end;
+  min-height: 128px;
+  padding: 24px;
+  background:
+    linear-gradient(transparent 15%, #06040336 40%, #070605F2),
+    var(--coast) center 25% / cover;
+  border-bottom: 2px solid var(--bevel);
+  text-shadow: var(--letter-shadow);
 }
 .onboarding__brand {
-  color: var(--accent);
-  font-family: var(--font-serif);
-  font-size: 26px;
-  font-weight: 700;
-  letter-spacing: 3px;
-  line-height: 1.15;
+  color: var(--accent-bright);
+  font: 600 34px/1.15 var(--font-serif);
+  font-variant-caps: small-caps;
 }
 .onboarding__subtitle {
-  margin-top: 2px;
-  color: var(--text-secondary);
-  font-family: var(--font-serif);
-  font-size: 12px;
-  font-style: italic;
+  color: var(--text-primary);
+  font: 16px var(--font-serif);
 }
 .onboarding__scroll {
   flex: 1 1 auto;
   min-height: 0;
   overflow-y: auto;
   overscroll-behavior: contain;
-  scrollbar-width: none;
-}
-.onboarding__scroll::-webkit-scrollbar {
-  display: none;
+  scrollbar-width: thin;
 }
 .onboarding__content {
   display: flex;
   flex-direction: column;
-  gap: 20px;
-  padding: 16px;
+  gap: 24px;
+  padding: 24px;
 }
 .onboarding__scanning {
   display: flex;
@@ -96,8 +91,8 @@ const ONBOARDING_STYLE: &str = r#"
   padding: 40px 0;
 }
 .onboarding__spinner {
-  width: 9.6px;
-  height: 9.6px;
+  width: 12px;
+  height: 12px;
   border-width: 1.8px;
 }
 .onboarding__scanning-title {
@@ -108,7 +103,7 @@ const ONBOARDING_STYLE: &str = r#"
 .onboarding__scanning-hint {
   color: var(--text-muted);
   font-family: var(--font-sans);
-  font-size: 11px;
+  font-size: 14px;
 }
 .onboarding__results {
   display: flex;
@@ -119,17 +114,17 @@ const ONBOARDING_STYLE: &str = r#"
   position: relative;
   display: flex;
   flex-direction: column;
-  gap: 6px;
+  gap: 8px;
   box-sizing: border-box;
   width: 100%;
   padding: 12px;
   border: 1px solid var(--border);
-  border-radius: 3px;
+  border-radius: 4px;
   background: var(--surface);
   color: inherit;
   font: inherit;
   text-align: left;
-  cursor: default;
+  cursor: pointer;
   transition:
     background-color 90ms ease-out,
     border-color 90ms ease-out;
@@ -156,13 +151,13 @@ const ONBOARDING_STYLE: &str = r#"
 .onboarding__card-titles {
   display: flex;
   flex-direction: column;
-  gap: 2px;
+  gap: 4px;
   min-width: 0;
 }
 .onboarding__card-title {
   color: var(--text-primary);
   font-family: var(--font-sans);
-  font-size: 12.5px;
+  font-size: 14px;
   font-weight: 500;
 }
 .onboarding__card-prefix {
@@ -171,7 +166,7 @@ const ONBOARDING_STYLE: &str = r#"
   white-space: nowrap;
   color: var(--text-muted);
   font-family: var(--font-sans);
-  font-size: 11px;
+  font-size: 14px;
 }
 .onboarding__badges {
   display: flex;
@@ -184,7 +179,7 @@ const ONBOARDING_STYLE: &str = r#"
   gap: 4px;
   color: var(--text-secondary);
   font-family: var(--font-sans);
-  font-size: 10px;
+  font-size: 13px;
 }
 .onboarding__badge-diamond {
   color: var(--success);
@@ -195,15 +190,15 @@ const ONBOARDING_STYLE: &str = r#"
   gap: 8px;
 }
 .onboarding__no-results-title {
-  color: var(--text-secondary);
+  color: var(--text-primary);
   font-family: var(--font-serif);
-  font-size: 13px;
+  font-size: 20px;
   font-weight: 600;
 }
 .onboarding__no-results-body {
   color: var(--text-muted);
   font-family: var(--font-sans);
-  font-size: 11px;
+  font-size: 14px;
   line-height: 1.4;
 }
 .onboarding__manual {
@@ -221,10 +216,10 @@ const ONBOARDING_STYLE: &str = r#"
   min-width: 0;
 }
 .onboarding__error {
-  padding: 0 16px;
+  padding: 0 24px;
   color: var(--corrupted);
   font-family: var(--font-sans);
-  font-size: 11px;
+  font-size: 14px;
   line-height: 1.35;
 }
 .onboarding__footer {
@@ -232,14 +227,15 @@ const ONBOARDING_STYLE: &str = r#"
   display: flex;
   align-items: center;
   box-sizing: border-box;
-  height: 60px;
-  padding: 0 20px;
+  height: 72px;
+  padding: 0 24px;
   border-top: 1px solid var(--border-subtle);
-  background: linear-gradient(var(--surface-high), var(--surface));
+  background: linear-gradient(var(--surface), var(--abyss));
 }
 .onboarding__continue {
   flex: 1 1 auto;
   width: 100%;
+  height: 40px;
 }
 .onboarding__card:focus-visible {
   outline: 1px solid var(--accent);
@@ -455,7 +451,7 @@ pub fn OnboardingView(
         rsx! {
             div { class: "onboarding__scanning", role: "status", "aria-live": "polite",
                 PoActivity { class: "onboarding__spinner".to_string() }
-                span { class: "onboarding__scanning-title", "Looking for Path of Exile 2..." }
+                span { class: "onboarding__scanning-title", "Looking for Path of Exile 2…" }
                 span {
                     class: "onboarding__scanning-hint",
                     "Searching NivoVK prefixes and Steam libraries"
@@ -465,7 +461,7 @@ pub fn OnboardingView(
     } else if has_results {
         rsx! {
             div { class: "onboarding__results",
-                SectionRule { title: "Discovered Installations" }
+                SectionRule { title: "Discovered installations" }
                 for card in discovered_cards {
                     {card}
                 }
@@ -474,10 +470,10 @@ pub fn OnboardingView(
     } else {
         rsx! {
             div { class: "onboarding__no-results",
-                span { class: "onboarding__no-results-title", "No installations found automatically" }
+                span { class: "onboarding__no-results-title", "Choose your game folder" }
                 span {
                     class: "onboarding__no-results-body",
-                    "Make sure Path of Exile 2 is installed in your NivoVK prefix or enter the path manually below."
+                    "Select the folder where you installed Path of Exile 2, then validate the path to continue."
                 }
             }
         }
@@ -494,10 +490,8 @@ pub fn OnboardingView(
         style { dangerous_inner_html: ONBOARDING_STYLE }
         div { class: "onboarding",
             div { class: "onboarding__title", "data-tauri-drag-region": "true",
-                OrnamentRule {}
-                span { class: "onboarding__brand", "POE2HOLDER" }
-                span { class: "onboarding__subtitle", "Path of Exile 2 companion" }
-                OrnamentRule {}
+                span { class: "onboarding__brand", "PoE2 Holder" }
+                span { class: "onboarding__subtitle", "Connect Path of Exile 2" }
             }
 
             div { class: "onboarding__scroll",
@@ -505,26 +499,26 @@ pub fn OnboardingView(
                     {scan_block}
 
                     div { class: "onboarding__manual",
-                        SectionRule { title: "Manual Path" }
+                        SectionRule { title: "Manual path" }
                         div { class: "onboarding__manual-row",
                             PoField {
-                                aria_label: "Manual Path",
+                                aria_label: "Manual path",
                                 value: manual_path(),
-                                placeholder: "e.g. ~/Library/Application Support/NivoVK/prefix/drive_c/.../Path of Exile 2",
+                                placeholder: "Path to the game folder",
                                 class: "onboarding__manual-field",
                                 oninput: move |value| manual_path.set(value),
                             }
                             PoButton {
                                 kind: ButtonKind::Secondary,
                                 onclick: on_browse,
-                                "Browse..."
+                                "Browse"
                             }
                         }
                         div { class: "onboarding__manual-row",
                             PoButton {
                                 kind: ButtonKind::Secondary,
                                 onclick: on_validate,
-                                "Validate"
+                                "Validate path"
                             }
                         }
                     }

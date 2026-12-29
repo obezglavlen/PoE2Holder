@@ -6,7 +6,7 @@ use std::collections::HashSet;
 use dioxus::prelude::*;
 use poe2holder_core::{item::trade_equipment_upper_bound, parsed_item_derived, Mod, ModType, ParsedItem, Rarity};
 
-use crate::backend::{BaseStatFilters, RangeFilter};
+use crate::backend::{BaseStatFilters, HotkeySettings, RangeFilter};
 use crate::controls::{ButtonKind, PoButton, PoCheckbox};
 use crate::item_card::{
     sort_direction_icon, ItemCard, ItemCardData, ItemCardSort, ItemCardStat,
@@ -387,14 +387,13 @@ pub fn ModsListView(
                     kind: ButtonKind::Quiet,
                     compact: true,
                     onclick: move |_| on_set_all.call(true),
-                    "Select All"
+                    "Select all"
                 }
-                span { class: "mods-list__dot", "·" }
                 PoButton {
                     kind: ButtonKind::Quiet,
                     compact: true,
                     onclick: move |_| on_set_all.call(false),
-                    "Deselect All"
+                    "Deselect all"
                 }
             }
             div { class: "po-well mods-list__well",
@@ -585,7 +584,7 @@ fn base_stat_cell_view(
                             if let Some(direction) = active {
                                 Icon {
                                     name: sort_direction_icon(direction),
-                                    size: 9,
+                                    size: 16,
                                     class: "item-card__sort-icon".to_string(),
                                 }
                             }
@@ -736,8 +735,7 @@ pub fn PoErrorBanner(#[props(default)] message: String, #[props(default)] class:
     }
 }
 
-/// Recessed empty socket: 48×48 well with a diamond outline, instruction line and optional
-/// hint (`PoEmptyState`).
+/// Instruction and optional shortcut or next step for an empty view.
 #[component]
 pub fn PoEmptyState(
     message: String,
@@ -746,12 +744,28 @@ pub fn PoEmptyState(
 ) -> Element {
     rsx! {
         div { class: "po-empty-state {class}",
-            div { class: "po-empty-state__socket po-well",
-                PoDiamond { size: 14.0, filled: false, stroke: 1.07 }
-            }
             span { class: "po-empty-state__message", "{message}" }
             if !hint.is_empty() {
                 span { class: "po-empty-state__hint", "{hint}" }
+            }
+        }
+    }
+}
+
+/// The two item tabs use different shortcuts for the same clipboard workflow.
+#[component]
+pub fn ItemPastePrompt(hotkey: HotkeySettings, is_windows: bool) -> Element {
+    let shortcut = if is_windows {
+        hotkey.display_for_windows()
+    } else {
+        hotkey.display_string()
+    };
+    rsx! {
+        div { class: "po-empty-state item-paste-prompt",
+            span { class: "po-empty-state__message", "Copy an item in game, then select Paste" }
+            span { class: "po-empty-state__hint",
+                "Or hover over an item and press "
+                kbd { "{shortcut}" }
             }
         }
     }

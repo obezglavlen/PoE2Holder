@@ -3,7 +3,7 @@
 //! Pure data: no Dioxus dependency. Hex strings keep the `#` so they can be
 //! dropped straight into CSS or inline styles.
 
-/// Soot + bronze + gold palette, mirroring `Theme.swift` 1:1.
+/// Shared palette for inline item colors and the desktop stylesheet.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Theme {
     // Core palette
@@ -51,50 +51,50 @@ pub struct Theme {
 }
 
 pub const THEME: Theme = Theme {
-    abyss: "#060504",
-    background: "#0C0A08",
-    well: "#090705",
-    surface: "#15110C",
-    surface_high: "#1F1912",
-    border_subtle: "#2A2118",
-    border: "#4A3A26",
-    bevel: "#6E5735",
+    abyss: "#070607",
+    background: "#0C0B0B",
+    well: "#080707",
+    surface: "#141210",
+    surface_high: "#231D18",
+    border_subtle: "#362B22",
+    border: "#53412D",
+    bevel: "#8D704B",
     scrim: "rgba(0, 0, 0, 0.65)",
 
     gold_deep: "#6B5227",
-    accent_dim: "#9A7B45",
-    accent: "#D2B272",
-    accent_bright: "#F0D9A3",
-    gold_fill_top: "#D9BA79",
-    gold_fill_bottom: "#A27E42",
+    accent_dim: "#B2925E",
+    accent: "#D0AE72",
+    accent_bright: "#E9D6A4",
+    gold_fill_top: "#D7B573",
+    gold_fill_bottom: "#8E6336",
     ink: "#171008",
 
-    text_primary: "#E6DFCF",
-    text_secondary: "#B3A891",
-    text_muted: "#93876F",
-    text_faint: "#6A5F4E",
+    text_primary: "#EAE1CF",
+    text_secondary: "#C6BAA7",
+    text_muted: "#A3998C",
+    text_faint: "#948779",
 
     normal: "#C8C8C8",
-    magic: "#8888FF",
-    rare: "#E9C64C",
-    unique: "#C9762F",
-    gem: "#1BA29B",
+    magic: "#9393FF",
+    rare: "#F0D772",
+    unique: "#D98542",
+    gem: "#4FBBB0",
     currency: "#CDBB93",
     divine: "#F5D67B",
     exalt: "#E9DD8E",
 
-    corrupted: "#D20000",
-    danger: "#EA6A52",
+    corrupted: "#EC6966",
+    danger: "#EF8775",
     warning: "#E0A04A",
     success: "#93A56B",
 };
 
 /// Tier colors (1 = best), mirroring `Theme.tierColors`.
 pub const TIER_COLORS: [&str; 6] = [
-    "#E2503C", // T0 / highest
-    "#E2503C", // T1
-    "#E06E3E", // T2
-    "#DE8B46", // T3
+    "#F47868", // T0 / highest
+    "#F47868", // T1
+    "#EF885C", // T2
+    "#E99B63", // T3
     "#D6A44E", // T4
     "#C9B472", // T5
 ];
@@ -106,7 +106,7 @@ pub fn tier_color(tier: i32) -> &'static str {
 
 // Inline ink literals from DesignSystem.swift / ItemComponents.swift.
 /// `PoButtonBody` disabled primary fill (`Color(hex: "2A231B")`).
-pub const GOLD_FILL_DISABLED: &str = "#2A231B";
+pub const GOLD_FILL_DISABLED: &str = "#231D18";
 /// `ItemCard` Armour stat ink (`Color(hex: "D08A5A")`).
 pub const ARMOUR: &str = "#D08A5A";
 /// `ItemCard` Energy Shield stat ink (`Color(hex: "7FB7C9")`).

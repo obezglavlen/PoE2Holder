@@ -16,11 +16,11 @@ use crate::screens::{CraftTab, ItemInfoTab, LiveSearchTab, OnboardingView, Price
 
 /// Main-window tabs (`AppModel.Tab` ids + labels).
 pub const MAIN_TABS: [(&str, &str); 6] = [
-    ("priceCheck", "Price Check"),
-    ("itemInfo", "Item Info"),
+    ("priceCheck", "Price check"),
+    ("itemInfo", "Item info"),
     ("waystones", "Waystones"),
     ("trade", "Trade"),
-    ("liveSearch", "Live Search"),
+    ("liveSearch", "Live search"),
     ("craft", "Craft"),
 ];
 
@@ -323,7 +323,7 @@ pub fn MainWindow(#[props(default)] backend: BackendHandle) -> Element {
 
 // MARK: - App header
 
-/// Custom 32px title bar: brand mark on the left, Settings/Done + minimise/close on the right.
+/// Draggable title bar with settings and window controls.
 #[component]
 pub fn AppHeader(shows_settings: bool, on_toggle_settings: EventHandler<()>, backend: BackendHandle) -> Element {
     let settings_label = if shows_settings { "Done" } else { "Settings" };
@@ -332,10 +332,8 @@ pub fn AppHeader(shows_settings: bool, on_toggle_settings: EventHandler<()>, bac
         header {
             class: "app-header",
             "data-tauri-drag-region": "true",
-            span { class: "app-header__brand", "data-tauri-drag-region": "true",
-                span { class: "app-header__diamond", "data-tauri-drag-region": "true" }
-                span { class: "app-header__title", "data-tauri-drag-region": "true", "POE2HOLDER" }
-            }
+            span { class: "app-header__seal", "aria-hidden": "true", "data-tauri-drag-region": "true", "P₂H" }
+            span { class: "app-header__title", "data-tauri-drag-region": "true", "PoE2 Holder" }
             span { class: "app-header__spacer", "data-tauri-drag-region": "true" }
             button {
                 r#type: "button",
@@ -515,7 +513,7 @@ pub fn ContentView(
                         tabs: main_tabs,
                         selected: selected.clone(),
                         onchange: on_tab_change,
-                        height: 48.0,
+                        height: 40.0,
                         aria_label: "Main sections".to_string(),
                     }
                     div { class: "app-layer__pages",
@@ -643,9 +641,9 @@ mod tests {
     #[test]
     fn panel_kind_to_title_and_window_label_routing() {
         use crate::screens::panel::{check_panel_title, normalize_check_kind};
-        assert_eq!(check_panel_title("item"), "Item Check");
-        assert_eq!(check_panel_title("waystone"), "Waystone Check");
-        assert_eq!(check_panel_title("other"), "Item Check");
+        assert_eq!(check_panel_title("item"), "Item check");
+        assert_eq!(check_panel_title("waystone"), "Waystone check");
+        assert_eq!(check_panel_title("other"), "Item check");
         assert_eq!(normalize_check_kind("waystone"), "waystone");
         assert_eq!(normalize_check_kind("item"), "item");
         assert_eq!(normalize_check_kind("priceCheck"), "item");

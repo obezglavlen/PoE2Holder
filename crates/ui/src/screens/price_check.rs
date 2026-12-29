@@ -12,7 +12,7 @@ use crate::icons::{Icon, Icons};
 use crate::item_card::{ItemCard, ItemCardData, ItemCardModToggles, ItemCardStatEditor};
 use crate::item_kit::{
     rarity_color, relevant_base_stat_indices, requires_mod_selection, BaseStatFilter,
-    BaseStatFiltersExt, PoEmptyState, PoErrorBanner,
+    BaseStatFiltersExt, ItemPastePrompt, PoErrorBanner,
 };
 use crate::primitives::PoActivity;
 use crate::screens::SETTINGS_LEAGUE;
@@ -289,17 +289,19 @@ pub fn PriceCheckTab(#[props(default)] backend: BackendHandle) -> Element {
     let backend_search = backend.clone();
     let on_search = move |_| state.run_search(&backend_search);
 
-    let capsule: Element = match item.as_ref() {
+    let rarity: Element = match item.as_ref() {
         Some(item) => {
             let ink = rarity_color(item.rarity);
             let label = item.rarity.as_str();
             rsx! {
-                span { class: "rarity-capsule", style: "--rarity-ink: {ink};", "{label}" }
+                span { class: "rarity-label", style: "--rarity-ink: {ink};", "{label}" }
             }
         }
         None => rsx! {},
     };
 
+    let has_item = item.is_some();
+    let can_clear = has_item || error_message.is_some();
     let can_search = match &item {
         Some(item) => !requires_mod_selection(item) || !enabled_mod_indices().is_empty(),
         None => false,
@@ -374,9 +376,9 @@ pub fn PriceCheckTab(#[props(default)] backend: BackendHandle) -> Element {
                     if loading {
                         PoActivity {}
                     } else {
-                        Icon { name: Icons::Magnifyingglass, size: 13 }
+                        Icon { name: Icons::Magnifyingglass, size: 16 }
                     }
-                    if loading { "Searching..." } else { "Search Trade" }
+                    if loading { "Searching..." } else { "Search trade" }
                 }
                 {results}
             }
@@ -388,13 +390,9 @@ pub fn PriceCheckTab(#[props(default)] backend: BackendHandle) -> Element {
             };
             rsx! {
                 {err}
-                PoEmptyState {
-                    message: "Copy an item in Path of Exile 2, then press Paste".to_string(),
-                    hint: format!(
-                        "Or press {} over an item in-game",
-                        if app_state().is_windows { app_state().hotkey.display_for_windows() } else { app_state().hotkey.display_string() }
-                    ),
-                    class: "price-check__empty".to_string(),
+                ItemPastePrompt {
+                    hotkey: app_state().hotkey,
+                    is_windows: app_state().is_windows,
                 }
             }
         }
@@ -403,18 +401,18 @@ pub fn PriceCheckTab(#[props(default)] backend: BackendHandle) -> Element {
     rsx! {
         div { class: "screen",
             div { class: "price-check__header",
-                span { class: "price-check__spacer" }
-                {capsule}
+                {rarity}
                 PoButton {
                     kind: ButtonKind::Quiet,
                     compact: true,
+                    disabled: !can_clear,
                     onclick: on_clear,
                     "Clear"
                 }
                 PoButton {
-                    kind: ButtonKind::Secondary,
+                    kind: if has_item { ButtonKind::Secondary } else { ButtonKind::Primary },
                     onclick: on_paste,
-                    Icon { name: Icons::DocOnClipboard, size: 13 }
+                    Icon { name: Icons::DocOnClipboard, size: 16 }
                     "Paste"
                 }
             }

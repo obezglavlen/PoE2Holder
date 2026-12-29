@@ -723,7 +723,7 @@ pub fn TradeTab(
                     kind: ButtonKind::Primary,
                     disabled: loading || !has_loaded,
                     onclick: on_search,
-                    Icon { name: Icons::Magnifyingglass, size: 13 }
+                    Icon { name: Icons::Magnifyingglass, size: 16 }
                     "Search"
                 }
             }
@@ -733,12 +733,12 @@ pub fn TradeTab(
                     kind: ButtonKind::Quiet,
                     compact: true,
                     aria_label: Some(
-                        if filters_collapsed { "Show Filters" } else { "Hide Filters" }.to_string()
+                        if filters_collapsed { "Show filters" } else { "Hide filters" }.to_string()
                     ),
                     onclick: on_toggle_filters,
                     Icon {
                         name: if filters_collapsed { Icons::ChevronDown } else { Icons::ChevronUp },
-                        size: 10,
+                        size: 16,
                     }
                 }
                 PoButton {
@@ -746,8 +746,8 @@ pub fn TradeTab(
                     compact: true,
                     disabled: !has_loaded || is_loading_metadata,
                     onclick: on_live_search,
-                    Icon { name: Icons::RadioWaves, size: 12 }
-                    "Live Search"
+                    Icon { name: Icons::RadioWaves, size: 16 }
+                    "Live search"
                 }
             }
             {metadata_row}

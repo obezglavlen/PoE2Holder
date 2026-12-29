@@ -3706,7 +3706,7 @@ dependencies = [
 
 [[package]]
 name = "poe2holder-api"
-version = "1.0.5"
+version = "1.0.6"
 dependencies = [
  "poe2holder-core",
  "serde",
@@ -3715,7 +3715,7 @@ dependencies = [
 
 [[package]]
 name = "poe2holder-app"
-version = "1.0.5"
+version = "1.0.6"
 dependencies = [
  "directories",
  "futures-util",
@@ -3735,7 +3735,7 @@ dependencies = [
 
 [[package]]
 name = "poe2holder-core"
-version = "1.0.5"
+version = "1.0.6"
 dependencies = [
  "regex",
  "serde",
@@ -3744,7 +3744,7 @@ dependencies = [
 
 [[package]]
 name = "poe2holder-tauri"
-version = "1.0.5"
+version = "1.0.6"
 dependencies = [
  "objc2-app-kit",
  "poe2holder-api",
@@ -3767,7 +3767,7 @@ dependencies = [
 
 [[package]]
 name = "poe2holder-ui"
-version = "1.0.5"
+version = "1.0.6"
 dependencies = [
  "dioxus",
  "js-sys",
@@ -6933,7 +6933,7 @@ checksum = "b9cc00251562a284751c9973bace760d86c0276c471b4be569fe6b068ee97a56"
 
 [[package]]
 name = "xtask"
-version = "1.0.5"
+version = "1.0.6"
 
 [[package]]
 name = "xxhash-rust"

@@ -29,8 +29,8 @@ use crate::shell::{capture_runtime, in_runtime, mark_panel_window};
 /// Title for the Item / Waystone Check panel header (`CheckKind.title`).
 pub fn check_panel_title(kind: &str) -> &'static str {
     match normalize_check_kind(kind) {
-        "waystone" => "Waystone Check",
-        _ => "Item Check",
+        "waystone" => "Waystone check",
+        _ => "Item check",
     }
 }
 
@@ -379,9 +379,9 @@ pub fn PriceCheckPanel(#[props(default)] backend: BackendHandle) -> Element {
                 if loading {
                     PoActivity {}
                 } else {
-                    Icon { name: Icons::Magnifyingglass, size: 13 }
+                    Icon { name: Icons::Magnifyingglass, size: 16 }
                 }
-                if loading { "Searching..." } else { "Search Trade" }
+                if loading { "Searching..." } else { "Search trade" }
             }
         });
     }
@@ -441,7 +441,7 @@ pub fn PriceCheckPanel(#[props(default)] backend: BackendHandle) -> Element {
     if item_value.is_none() && !loading && error_message.is_none() && !needs {
         content.push(rsx! {
             PoEmptyState {
-                message: "Copy an item in-game, then press Paste".to_string(),
+                message: "Copy an item in game, then select Paste".to_string(),
                 class: "panel-empty".to_string(),
             }
         });
@@ -450,14 +450,14 @@ pub fn PriceCheckPanel(#[props(default)] backend: BackendHandle) -> Element {
     rsx! {
         div { class: "floating-panel", role: "dialog", "aria-labelledby": "panel-title",
             div { class: "panel-header", "data-tauri-drag-region": "true",
-                span { id: "panel-title", class: "panel-header__title", "data-tauri-drag-region": "true", "Price Check" }
+                span { id: "panel-title", class: "panel-header__title", "data-tauri-drag-region": "true", "Price check" }
                 span { class: "panel-header__spacer", "data-tauri-drag-region": "true" }
                 PoButton {
-                    kind: ButtonKind::Secondary,
+                    kind: if item_value.is_some() { ButtonKind::Secondary } else { ButtonKind::Primary },
                     compact: true,
                     class: "controller-paste".to_string(),
                     onclick: on_paste,
-                    Icon { name: Icons::DocOnClipboard, size: 12 }
+                    Icon { name: Icons::DocOnClipboard, size: 16 }
                     "Paste"
                 }
                 button {
@@ -617,7 +617,7 @@ pub fn CheckPanel(#[props(default)] backend: BackendHandle) -> Element {
                 content.push(rsx! {
                     div { class: "panel-section",
                         PoEmptyState {
-                            message: "Not recognized as a Waystone".to_string(),
+                            message: "Copy a waystone and try again".to_string(),
                             class: "panel-empty".to_string(),
                         }
                     }
@@ -632,9 +632,9 @@ pub fn CheckPanel(#[props(default)] backend: BackendHandle) -> Element {
         }
     } else {
         let message = if kind == "waystone" {
-            "Copy a Waystone in-game, then press Paste"
+            "Copy a waystone in game, then select Paste"
         } else {
-            "Copy an item in-game, then press Paste"
+            "Copy an item in game, then select Paste"
         };
         content.push(rsx! {
             div { class: "panel-section",
@@ -652,11 +652,11 @@ pub fn CheckPanel(#[props(default)] backend: BackendHandle) -> Element {
                 span { id: "panel-title", class: "panel-header__title", "data-tauri-drag-region": "true", "{title}" }
                 span { class: "panel-header__spacer", "data-tauri-drag-region": "true" }
                 PoButton {
-                    kind: ButtonKind::Secondary,
+                    kind: if item_value.is_some() { ButtonKind::Secondary } else { ButtonKind::Primary },
                     compact: true,
                     class: "controller-paste".to_string(),
                     onclick: on_paste,
-                    Icon { name: Icons::DocOnClipboard, size: 12 }
+                    Icon { name: Icons::DocOnClipboard, size: 16 }
                     "Paste"
                 }
                 button {

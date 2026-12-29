@@ -54,19 +54,19 @@ pub fn CornerBrackets(#[props(default = 8.0)] leg_length: f64, #[props(default)]
     }
 }
 
-/// Fading horizontal divider with a centred accent diamond (`OrnamentRule`).
+/// Engraved divider in the current item rarity color.
 #[component]
 pub fn OrnamentRule(#[props(default)] class: String) -> Element {
     rsx! {
         div { class: "ornament-rule {class}", "aria-hidden": "true",
             span { class: "ornament-rule__line ornament-rule__line--left" }
-            PoDiamond { size: 5.0, class: "ornament-rule__diamond" }
+            PoDiamond { size: 8.0, class: "ornament-rule__diamond" }
             span { class: "ornament-rule__line ornament-rule__line--right" }
         }
     }
 }
 
-/// Small-caps accent title followed by a diamond and a fading hairline (`SectionRule`).
+/// A section heading and horizontal rule.
 #[component]
 pub fn SectionRule(
     #[props(default)] title: String,
@@ -76,13 +76,12 @@ pub fn SectionRule(
     rsx! {
         div { class: "section-rule {class}",
             span { id: title_id, class: "section-rule__title", "{title}" }
-            span { class: "section-rule__diamond" }
             span { class: "section-rule__line" }
         }
     }
 }
 
-/// Beveled framed panel (`poPanel()`). Base recipe has no padding; pass `padded` for the 14px variant.
+/// Beveled framed panel (`poPanel()`). Base recipe has no padding; pass `padded` for the 16px variant.
 #[component]
 pub fn PoPanel(
     #[props(default)] title: Option<String>,

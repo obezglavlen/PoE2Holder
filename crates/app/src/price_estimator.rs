@@ -687,8 +687,9 @@ impl PriceEstimator {
             plan.conversion.pseudo_ids
         ));
 
-        let (query, mode) = plan.price_query(smart_search);
-        let results = self.search_and_fetch(&query, league)?;
+        let (results, mode) = Self::search_price_plan(&plan, smart_search, |query| {
+            self.search_and_fetch(query, league)
+        })?;
 
         Ok(Self::build_summary(
             results,
@@ -795,6 +796,25 @@ impl PriceEstimator {
     }
 
     // MARK: - Private Helpers
+
+    fn search_price_plan<T>(
+        plan: &ModSearchPlan,
+        smart_search: bool,
+        search: impl Fn(&TradeQuery) -> Result<T, PriceError>,
+    ) -> Result<(T, QueryMode), PriceError> {
+        let (query, mode) = plan.price_query(smart_search);
+        match search(&query) {
+            Err(PriceError::SearchFailed(TradeError::HttpError(400, body)))
+                if mode == QueryMode::Relaxed
+                    && TradeError::api_error_message(&body)
+                        .is_some_and(|message| message.to_lowercase().contains("query is too complex")) =>
+            {
+                log("Trade query too complex; retrying with all selected mods required");
+                search(&plan.and_query()).map(|result| (result, QueryMode::Similar))
+            }
+            result => result.map(|result| (result, mode)),
+        }
+    }
 
     /// Run the AND query, falling back to relaxed count mode when too few results match.
     fn run_mod_search<T, F, G>(
@@ -1499,6 +1519,54 @@ mod tests {
             assert!(group.value.is_none());
             assert_eq!(mode, QueryMode::Similar);
         }
+    }
+
+    #[test]
+    fn complex_smart_search_retries_with_all_selected_mods() {
+        use std::cell::RefCell;
+
+        let (estimator, _) = test_estimator("complex-smart-search");
+        let item = life_item(Rarity::Rare, "Ring", "Gold Ring", Some("Rings"));
+        let mut plan = estimator
+            .build_mod_search_plan(&item, None, &BaseStatFilters::default())
+            .unwrap();
+        plan.active_count = 8;
+        let calls = RefCell::new(Vec::new());
+        let (result, mode) = PriceEstimator::search_price_plan(&plan, true, |query| {
+            let group = &query.query.stats.as_ref().unwrap()[0];
+            calls.borrow_mut().push(group.r#type.clone());
+            if group.r#type == "count" {
+                Err(PriceError::SearchFailed(TradeError::HttpError(
+                    400,
+                    r#"{"error":{"message":"Query is too complex. Please reduce the amount of filters used."}}"#.into(),
+                )))
+            } else {
+                assert_eq!(group.filters.len(), plan.stat_group.filters.len());
+                Ok(42)
+            }
+        }).unwrap();
+        assert_eq!(result, 42);
+        assert_eq!(mode, QueryMode::Similar);
+        assert_eq!(*calls.borrow(), ["count", "and"]);
+    }
+
+    #[test]
+    fn smart_search_does_not_retry_other_errors() {
+        let (estimator, _) = test_estimator("smart-search-error");
+        let item = life_item(Rarity::Rare, "Ring", "Gold Ring", Some("Rings"));
+        let mut plan = estimator
+            .build_mod_search_plan(&item, None, &BaseStatFilters::default())
+            .unwrap();
+        plan.active_count = 8;
+        let calls = std::cell::Cell::new(0);
+        let error = PriceError::SearchFailed(TradeError::RateLimited(5.0));
+        let result: Result<((), QueryMode), PriceError> =
+            PriceEstimator::search_price_plan(&plan, true, |_| {
+                calls.set(calls.get() + 1);
+                Err(error.clone())
+            });
+        assert_eq!(result.unwrap_err(), error);
+        assert_eq!(calls.get(), 1);
     }
 
     #[test]

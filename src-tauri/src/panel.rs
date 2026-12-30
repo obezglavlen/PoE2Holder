@@ -174,9 +174,8 @@ fn present_panel<S: serde::Serialize>(app: &AppHandle, label: &str, event: &str,
     {
         use tauri_nspanel::ManagerExt;
         if let Ok(panel) = app.get_webview_panel(label) {
-            // makeKeyAndOrderFront (like Swift FloatingPanelController): the nonactivating style
-            // mask keeps the app itself from activating over the game.
-            panel.make_key_and_order_front();
+            // Keep the game focused while bringing the panel into its current space.
+            panel.order_front_regardless();
             let _ = app.emit(event, payload);
             return;
         }

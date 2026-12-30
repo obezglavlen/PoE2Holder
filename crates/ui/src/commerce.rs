@@ -577,6 +577,16 @@ pub fn PriceSummaryView(
                     "Some listings failed to load. Select Search trade to try again."
                 }
             }
+            if !summary.omitted_trade_filters.is_empty() {
+                div { class: "text-warning", role: "status",
+                    "Trade API limit: these modifiers were omitted, so prices may differ:"
+                    ul {
+                        for (index, name) in summary.omitted_trade_filters.iter().enumerate() {
+                            li { key: "{index}", "{name}" }
+                        }
+                    }
+                }
+            }
             div { class: "price-summary__actions",
                 PoButton {
                     kind: ButtonKind::Secondary,

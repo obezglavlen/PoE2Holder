@@ -12,6 +12,8 @@
     "allow-install-update",
     "allow-check-accessibility",
     "allow-open-accessibility-settings",
+    "allow-check-input-monitoring",
+    "allow-open-input-monitoring-settings",
     "allow-open-external",
     "allow-read-clipboard-text",
     "allow-copy-to-clipboard",

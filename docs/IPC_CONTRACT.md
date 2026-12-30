@@ -41,6 +41,8 @@ the UI never touches backend services directly.
 | `install_update` | `{ version }` | `Result<null, string>` | Rechecks that the selected version is still current, verifies its signature, installs it, and restarts. |
 | `check_accessibility` | — | `bool` | macOS `AXIsProcessTrusted()`; `true` on Windows. |
 | `open_accessibility_settings` | — | `null` | Opens the macOS Accessibility privacy pane (no-op elsewhere). |
+| `check_input_monitoring` | — | `bool` | macOS `CGPreflightListenEventAccess()`; `true` on other platforms. |
+| `open_input_monitoring_settings` | — | `null` | Opens the macOS Input Monitoring privacy pane (no-op elsewhere). |
 | `open_external` | `{ url }` | `null` | Opens an **https** URL in the default browser. Non-`https://` URLs are rejected (logged, not opened). |
 | `read_clipboard_text` | — | `string \| null` | Clipboard text, `null` when empty / unavailable. |
 | `copy_to_clipboard` | `{ text }` | `null` | Writes text to the clipboard. |
@@ -237,12 +239,14 @@ older JSON with only `gamePath`/`logPath`/`prefixPath` still deserialises (`conf
   "unmatched": [ /* Mod[] */ ],
   "listings": [ /* FetchedListing[] */ ],
   "isCached": false,
-  "failedFetchBatches": 0
+  "failedFetchBatches": 0,
+  "omittedTradeFilters": []
 }
 ```
 
 - `queryMode`: `"exact" | "similar" | "relaxed"`.
 - `failedFetchBatches` counts failed listing requests in a partial estimate. Partial estimates bypass the cache.
+- `omittedTradeFilters` lists modifiers removed after the Trade API rejects a query as too complex. Prices may not match those modifiers.
 - `currencyLabel`: human-readable label for `currency` (`"Divine"`, `"Chaos"`, ...).
 - `PricedResult`: `{ id: string, listing: FetchedListing, chaosValue: number | null,
   whisper: string | null }`.

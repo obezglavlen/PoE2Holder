@@ -164,6 +164,16 @@ impl Backend for TauriBackend {
         })
     }
 
+    fn check_input_monitoring(&self) -> BackendFuture<bool> {
+        Box::pin(async { invoke("check_input_monitoring", json!({})).await.unwrap_or(false) })
+    }
+
+    fn open_input_monitoring_settings(&self) -> BackendFuture<()> {
+        Box::pin(async {
+            let _ = invoke::<()>("open_input_monitoring_settings", json!({})).await;
+        })
+    }
+
     fn open_external(&self, url: String) -> BackendFuture<()> {
         Box::pin(async move {
             let _ = invoke::<()>("open_external", json!({ "url": url })).await;

@@ -1233,6 +1233,7 @@ pub fn HotkeySettingsView(#[props(default)] backend: BackendHandle) -> Element {
     let mut saving = use_signal(|| false);
     let mut auto_copy = use_signal(|| true);
     let mut accessibility_granted = use_signal(|| false);
+    let mut input_monitoring = use_signal(|| None::<bool>);
     let mut accessibility_generation = use_signal(|| 0u64);
     let mut loaded = use_signal(|| false);
 
@@ -1256,6 +1257,9 @@ pub fn HotkeySettingsView(#[props(default)] backend: BackendHandle) -> Element {
                 auto_copy.set(state.auto_copy_enabled);
                 accessibility_granted.set(state.accessibility_trusted);
                 loaded.set(true);
+                if !state.is_windows {
+                    input_monitoring.set(Some(backend.0.check_input_monitoring().await));
+                }
             });
         });
     }
@@ -1335,6 +1339,17 @@ pub fn HotkeySettingsView(#[props(default)] backend: BackendHandle) -> Element {
         });
     };
 
+    let backend_input_settings = backend.clone();
+    let on_open_input_settings = move |_| {
+        let backend = backend_input_settings.clone();
+        spawn(async move { backend.0.open_input_monitoring_settings().await; });
+    };
+    let backend_input_recheck = backend.clone();
+    let on_recheck_input = move |_| {
+        let backend = backend_input_recheck.clone();
+        spawn(async move { input_monitoring.set(Some(backend.0.check_input_monitoring().await)); });
+    };
+
     if !loaded() {
         return rsx! {};
     }
@@ -1356,6 +1371,29 @@ pub fn HotkeySettingsView(#[props(default)] backend: BackendHandle) -> Element {
     rsx! {
         div { class: "settings__section",
             SectionRule { title: "Global hotkeys" }
+            if !is_windows() {
+                div { class: "po-panel settings__panel settings__panel--tight",
+                    div { class: "settings__row",
+                        span { class: "settings__row-label", "Input Monitoring" }
+                        span {
+                            class: if input_monitoring() == Some(true) { "settings__status settings__status--granted" } else { "settings__status settings__status--denied" },
+                            role: "status", "aria-live": "polite",
+                            if input_monitoring() == Some(true) { "Granted" } else if input_monitoring() == Some(false) { "Not granted" } else { "Checking…" }
+                        }
+                    }
+                    if input_monitoring() == Some(false) {
+                        div { class: "po-error-banner", role: "status",
+                            span { class: "po-error-banner__label", "Input Monitoring needed" }
+                            span { class: "po-error-banner__message", "Escape may not close the overlay without Input Monitoring and Accessibility. Enable both, then restart PoE2 Holder." }
+                        }
+                    }
+                    div { class: "settings__actions",
+                        PoButton { kind: ButtonKind::Secondary, onclick: on_open_input_settings, "Open Input Monitoring settings" }
+                        PoButton { kind: ButtonKind::Secondary, onclick: on_recheck_input, "Re-check" }
+                    }
+                    span { class: "settings__note", "macOS may require a restart after permission changes or an app update." }
+                }
+            }
             if !auto_copy_supported() {
                 span { class: "settings__note", "Copy the item in-game with Ctrl+C, then press a hotkey to read it from the clipboard." }
             }

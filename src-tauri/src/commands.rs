@@ -134,6 +134,16 @@ pub fn open_accessibility_settings() {
 }
 
 #[tauri::command(async)]
+pub fn check_input_monitoring() -> bool {
+    platform::is_input_monitoring_granted()
+}
+
+#[tauri::command(async)]
+pub fn open_input_monitoring_settings() {
+    platform::open_input_monitoring_settings();
+}
+
+#[tauri::command(async)]
 pub fn open_external(url: String) {
     if let Err(error) = platform::open_external(&url) {
         log(&format!("open_external rejected: {error}"));

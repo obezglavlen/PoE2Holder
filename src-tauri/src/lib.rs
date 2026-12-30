@@ -576,6 +576,8 @@ pub fn run() {
             commands::install_update,
             commands::check_accessibility,
             commands::open_accessibility_settings,
+            commands::check_input_monitoring,
+            commands::open_input_monitoring_settings,
             commands::open_external,
             commands::read_clipboard_text,
             commands::copy_to_clipboard,

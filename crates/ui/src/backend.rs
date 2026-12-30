@@ -124,6 +124,8 @@ pub trait Backend {
     fn install_update(&self, version: String) -> BackendFuture<Result<(), String>>;
     fn check_accessibility(&self) -> BackendFuture<bool>;
     fn open_accessibility_settings(&self) -> BackendFuture<()>;
+    fn check_input_monitoring(&self) -> BackendFuture<bool>;
+    fn open_input_monitoring_settings(&self) -> BackendFuture<()>;
     fn open_external(&self, url: String) -> BackendFuture<()>;
     fn pick_folder(&self) -> BackendFuture<Option<String>>;
     fn rescan_games(&self) -> BackendFuture<Vec<DiscoveryResult>>;
@@ -464,6 +466,14 @@ impl Backend for MockBackend {
     }
 
     fn open_accessibility_settings(&self) -> BackendFuture<()> {
+        Box::pin(async {})
+    }
+
+    fn check_input_monitoring(&self) -> BackendFuture<bool> {
+        Box::pin(async { true })
+    }
+
+    fn open_input_monitoring_settings(&self) -> BackendFuture<()> {
         Box::pin(async {})
     }
 
@@ -1118,6 +1128,7 @@ fn mock_summary(payload: &PriceCheckPayload) -> PriceSummary {
         listings,
         is_cached: false,
         failed_fetch_batches: 0,
+        omitted_trade_filters: Vec::new(),
     }
 }
 

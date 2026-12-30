@@ -195,6 +195,12 @@
           "markdownDescription": "Enables the check_accessibility command without any pre-configured scope."
         },
         {
+          "description": "Enables the check_input_monitoring command without any pre-configured scope.",
+          "type": "string",
+          "const": "allow-check-input-monitoring",
+          "markdownDescription": "Enables the check_input_monitoring command without any pre-configured scope."
+        },
+        {
           "description": "Enables the check_updates command without any pre-configured scope.",
           "type": "string",
           "const": "allow-check-updates",
@@ -331,6 +337,12 @@
           "type": "string",
           "const": "allow-open-external",
           "markdownDescription": "Enables the open_external command without any pre-configured scope."
+        },
+        {
+          "description": "Enables the open_input_monitoring_settings command without any pre-configured scope.",
+          "type": "string",
+          "const": "allow-open-input-monitoring-settings",
+          "markdownDescription": "Enables the open_input_monitoring_settings command without any pre-configured scope."
         },
         {
           "description": "Enables the open_trade_url command without any pre-configured scope.",
@@ -501,6 +513,12 @@
           "markdownDescription": "Denies the check_accessibility command without any pre-configured scope."
         },
         {
+          "description": "Denies the check_input_monitoring command without any pre-configured scope.",
+          "type": "string",
+          "const": "deny-check-input-monitoring",
+          "markdownDescription": "Denies the check_input_monitoring command without any pre-configured scope."
+        },
+        {
           "description": "Denies the check_updates command without any pre-configured scope.",
           "type": "string",
           "const": "deny-check-updates",
@@ -637,6 +655,12 @@
           "type": "string",
           "const": "deny-open-external",
           "markdownDescription": "Denies the open_external command without any pre-configured scope."
+        },
+        {
+          "description": "Denies the open_input_monitoring_settings command without any pre-configured scope.",
+          "type": "string",
+          "const": "deny-open-input-monitoring-settings",
+          "markdownDescription": "Denies the open_input_monitoring_settings command without any pre-configured scope."
         },
         {
           "description": "Denies the open_trade_url command without any pre-configured scope.",

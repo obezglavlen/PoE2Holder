@@ -23,6 +23,8 @@ extern "C" {
     fn CGEventTapEnable(tap: Ref, enable: bool);
     fn CGEventGetIntegerValueField(event: Ref, field: u32) -> i64;
     fn CGEventGetFlags(event: Ref) -> u64;
+    fn CGPreflightListenEventAccess() -> bool;
+    fn CGRequestListenEventAccess() -> bool;
 }
 
 #[link(name = "CoreFoundation", kind = "framework")]
@@ -51,12 +53,17 @@ struct Tap {
 thread_local! {
     // The tap and callback context live on the main run loop for the lifetime of the app.
     static INSTALLED: Cell<bool> = const { Cell::new(false) };
+    static REQUESTED_INPUT_MONITORING: Cell<bool> = const { Cell::new(false) };
 }
 
 /// Install on the main thread; retry on the next panel opening if permission was unavailable.
 pub fn install(app: &AppHandle) {
     INSTALLED.with(|installed| {
-        if installed.get() || !crate::platform::is_accessibility_trusted() {
+        if installed.get() {
+            return;
+        }
+        if !crate::platform::is_accessibility_trusted() {
+            log("Escape handler unavailable: Accessibility permission not granted");
             return;
         }
         unsafe {
@@ -75,7 +82,16 @@ pub fn install(app: &AppHandle) {
             );
             if port.is_null() {
                 drop(Box::from_raw(context));
-                log("Could not create Escape event tap; check macOS permissions");
+                if !CGPreflightListenEventAccess() {
+                    REQUESTED_INPUT_MONITORING.with(|requested| {
+                        if !requested.replace(true) {
+                            let _ = CGRequestListenEventAccess();
+                        }
+                    });
+                    log("Escape handler unavailable: grant Input Monitoring and Accessibility permission, then restart the app");
+                } else {
+                    log("Could not create Escape event tap; check Accessibility permission and restart the app");
+                }
                 return;
             }
             let source = CFMachPortCreateRunLoopSource(ptr::null_mut(), port, 0);
@@ -90,6 +106,7 @@ pub fn install(app: &AppHandle) {
             CFRelease(source);
             CGEventTapEnable(port, true);
             installed.set(true);
+            log("Escape handler installed");
         }
     });
 }
@@ -104,11 +121,18 @@ unsafe extern "C" fn callback(_proxy: Ref, kind: u32, event: Ref, info: Ref) -> 
     if CGEventGetIntegerValueField(event, KEY_CODE_FIELD) != ESCAPE {
         return event;
     }
-    let eligible = kind == KEY_DOWN
-        && !tap.swallowing_escape
-        && CGEventGetFlags(event) & MODIFIERS == 0
-        && crate::panel::has_visible_panel(&tap.app)
-        && (crate::platform::is_game_focused() || crate::panel::panel_is_focused(&tap.app));
+    let mut eligible = false;
+    if kind == KEY_DOWN && !tap.swallowing_escape && CGEventGetFlags(event) & MODIFIERS == 0 {
+        let visible = crate::panel::has_visible_panel(&tap.app);
+        if visible {
+            let game_focused = crate::platform::is_game_focused();
+            let panel_focused = crate::panel::panel_is_focused(&tap.app);
+            eligible = game_focused || panel_focused;
+            log(&format!(
+                "Escape handler: panel visible, game focused={game_focused}, panel focused={panel_focused}"
+            ));
+        }
+    }
     let (swallow, close) = handle_escape(&mut tap.swallowing_escape, kind, eligible);
     if close {
         crate::panel::hide_all(&tap.app);

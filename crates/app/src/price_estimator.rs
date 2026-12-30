@@ -78,6 +78,7 @@ pub struct PriceSummary {
     pub listings: Vec<FetchedListing>,
     pub is_cached: bool,
     pub failed_fetch_batches: usize,
+    pub omitted_trade_filters: Vec<String>,
 }
 
 impl PriceSummary {
@@ -150,6 +151,7 @@ impl PriceSummary {
             listings,
             is_cached: false,
             failed_fetch_batches: self.failed_fetch_batches,
+            omitted_trade_filters: self.omitted_trade_filters.clone(),
         }
     }
 }
@@ -687,18 +689,20 @@ impl PriceEstimator {
             plan.conversion.pseudo_ids
         ));
 
-        let (results, mode) = Self::search_price_plan(&plan, smart_search, |query| {
+        let (results, mode, omitted) = Self::search_price_plan(&plan, smart_search, |query| {
             self.search_and_fetch(query, league)
         })?;
 
-        Ok(Self::build_summary(
+        let mut summary = Self::build_summary(
             results,
             mode,
             league,
             item,
             plan.matched,
             plan.unmatched,
-        ))
+        );
+        summary.omitted_trade_filters = omitted;
+        Ok(summary)
     }
 
     /// Search-id + matched-mod plan for live searches/imports: searches only, no listing fetch or pricing.
@@ -801,19 +805,44 @@ impl PriceEstimator {
         plan: &ModSearchPlan,
         smart_search: bool,
         search: impl Fn(&TradeQuery) -> Result<T, PriceError>,
-    ) -> Result<(T, QueryMode), PriceError> {
+    ) -> Result<(T, QueryMode, Vec<String>), PriceError> {
         let (query, mode) = plan.price_query(smart_search);
-        match search(&query) {
-            Err(PriceError::SearchFailed(TradeError::HttpError(400, body)))
-                if mode == QueryMode::Relaxed
-                    && TradeError::api_error_message(&body)
-                        .is_some_and(|message| message.to_lowercase().contains("query is too complex")) =>
-            {
-                log("Trade query too complex; retrying with all selected mods required");
-                search(&plan.and_query()).map(|result| (result, QueryMode::Similar))
-            }
-            result => result.map(|result| (result, mode)),
+        let mut result = search(&query);
+        if !Self::is_complexity_error(&result) {
+            return result.map(|value| (value, mode, Vec::new()));
         }
+
+        let mut simpler = plan.and_query();
+        let mut omitted = Vec::new();
+        if mode == QueryMode::Relaxed {
+            log("Trade query too complex; retrying with all selected mods required");
+            result = search(&simpler);
+        }
+        while Self::is_complexity_error(&result) {
+            let filters = &mut simpler.query.stats.as_mut().unwrap()[0].filters;
+            if filters.len() <= 1 {
+                break;
+            }
+            let removed = filters.pop().unwrap();
+            let label = plan.matched.iter()
+                .find(|matched| {
+                    let range = PriceMath::padded_range(&matched.r#mod.values)
+                        .map(|(min, max)| ValueRange { min: Some(min), max: Some(max) });
+                    matched.result.stat_id == removed.id && range == removed.value
+                })
+                .map(|matched| matched.r#mod.text.clone())
+                .unwrap_or(removed.id);
+            omitted.push(label);
+            log(&format!("Trade query too complex; retrying with {} fewer filters", omitted.len()));
+            result = search(&simpler);
+        }
+        result.map(|value| (value, QueryMode::Similar, omitted))
+    }
+
+    fn is_complexity_error<T>(result: &Result<T, PriceError>) -> bool {
+        matches!(result, Err(PriceError::SearchFailed(TradeError::HttpError(400, body)))
+            if TradeError::api_error_message(body)
+                .is_some_and(|message| message.to_lowercase().contains("query is too complex")))
     }
 
     /// Run the AND query, falling back to relaxed count mode when too few results match.
@@ -1049,6 +1078,7 @@ impl PriceEstimator {
             listings,
             is_cached: results.is_cached,
             failed_fetch_batches: results.failed_fetch_batches,
+            omitted_trade_filters: Vec::new(),
         }
     }
 
@@ -1207,6 +1237,7 @@ mod tests {
             listings: vec![listing],
             is_cached: false,
             failed_fetch_batches: 0,
+            omitted_trade_filters: Vec::new(),
         }
     }
 
@@ -1532,7 +1563,7 @@ mod tests {
             .unwrap();
         plan.active_count = 8;
         let calls = RefCell::new(Vec::new());
-        let (result, mode) = PriceEstimator::search_price_plan(&plan, true, |query| {
+        let (result, mode, omitted) = PriceEstimator::search_price_plan(&plan, true, |query| {
             let group = &query.query.stats.as_ref().unwrap()[0];
             calls.borrow_mut().push(group.r#type.clone());
             if group.r#type == "count" {
@@ -1547,6 +1578,7 @@ mod tests {
         }).unwrap();
         assert_eq!(result, 42);
         assert_eq!(mode, QueryMode::Similar);
+        assert!(omitted.is_empty());
         assert_eq!(*calls.borrow(), ["count", "and"]);
     }
 
@@ -1560,13 +1592,44 @@ mod tests {
         plan.active_count = 8;
         let calls = std::cell::Cell::new(0);
         let error = PriceError::SearchFailed(TradeError::RateLimited(5.0));
-        let result: Result<((), QueryMode), PriceError> =
+        let result: Result<((), QueryMode, Vec<String>), PriceError> =
             PriceEstimator::search_price_plan(&plan, true, |_| {
                 calls.set(calls.get() + 1);
                 Err(error.clone())
             });
         assert_eq!(result.unwrap_err(), error);
         assert_eq!(calls.get(), 1);
+    }
+
+    #[test]
+    fn complexity_fallback_reports_each_removed_filter() {
+        let (estimator, _) = test_estimator("complex-search-reduces-filters");
+        let item = life_item(Rarity::Rare, "Ring", "Gold Ring", Some("Rings"));
+        let mut plan = estimator
+            .build_mod_search_plan(&item, None, &BaseStatFilters::default())
+            .unwrap();
+        let template = plan.stat_group.filters[0].clone();
+        plan.stat_group.filters = (0..8).map(|index| {
+            let mut filter = template.clone();
+            filter.id = format!("explicit.test_{index}");
+            filter
+        }).collect();
+        plan.all_stat_filters = plan.stat_group.filters.clone();
+        plan.active_count = 8;
+        let calls = std::cell::RefCell::new(Vec::new());
+        let (result, mode, omitted) = PriceEstimator::search_price_plan(&plan, true, |query| {
+            let group = &query.query.stats.as_ref().unwrap()[0];
+            calls.borrow_mut().push((group.r#type.clone(), group.filters.len()));
+            if group.r#type == "count" || group.filters.len() > 6 {
+                Err(PriceError::SearchFailed(TradeError::HttpError(400,
+                    r#"{"error":{"message":"Query is too complex."}}"#.into())))
+            } else {
+                Ok(42)
+            }
+        }).unwrap();
+        assert_eq!((result, mode), (42, QueryMode::Similar));
+        assert_eq!(omitted, ["explicit.test_7", "explicit.test_6"]);
+        assert_eq!(*calls.borrow(), [("count".into(), 8), ("and".into(), 8), ("and".into(), 7), ("and".into(), 6)]);
     }
 
     #[test]

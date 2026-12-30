@@ -103,10 +103,21 @@ pub fn open_accessibility_settings() {
     );
 }
 
+pub fn is_input_monitoring_granted() -> bool {
+    unsafe { CGPreflightListenEventAccess() }
+}
+
+pub fn open_input_monitoring_settings() {
+    let _ = crate::platform::open_raw(
+        "x-apple.systempreferences:com.apple.preference.security?Privacy_ListenEvent",
+    );
+}
+
 // MARK: - Auto-copy (CoreGraphics CGEvent)
 
 #[link(name = "CoreGraphics", kind = "framework")]
 extern "C" {
+    fn CGPreflightListenEventAccess() -> bool;
     fn CGEventSourceCreate(state_id: i32) -> *mut c_void;
     fn CGEventCreateKeyboardEvent(
         source: *mut c_void,

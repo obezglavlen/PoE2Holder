@@ -314,6 +314,7 @@ pub fn MainWindow(#[props(default)] backend: BackendHandle) -> Element {
                     backend: backend.clone(),
                     auto_copy_enabled: state.auto_copy_enabled,
                     accessibility_granted: accessibility_granted(),
+                    is_windows: state.is_windows,
                     on_recheck_accessibility,
                 }
             },
@@ -393,6 +394,7 @@ pub fn ContentView(
     #[props(default)] backend: BackendHandle,
     #[props(default)] auto_copy_enabled: bool,
     #[props(default)] accessibility_granted: bool,
+    #[props(default)] is_windows: bool,
     #[props(default)] on_recheck_accessibility: EventHandler<()>,
 ) -> Element {
     let settings = use_signal(SettingsUiState::default);
@@ -509,6 +511,9 @@ pub fn ContentView(
                             }
                         }
                     }
+                    if !is_windows {
+                        InputMonitoringBanner { backend: backend.clone() }
+                    }
                     PoTabs {
                         tabs: main_tabs,
                         selected: selected.clone(),
@@ -584,6 +589,44 @@ pub fn ContentView(
                         section: Some(settings_state.section.clone()),
                         on_section_change,
                     }
+                }
+            }
+        }
+    }
+}
+
+#[component]
+fn InputMonitoringBanner(backend: BackendHandle) -> Element {
+    let mut granted = use_signal(|| None::<bool>);
+    let refresh_backend = backend.clone();
+    let refresh = EventHandler::new(move |_: ()| {
+        let backend = refresh_backend.clone();
+        spawn(async move { granted.set(Some(backend.0.check_input_monitoring().await)); });
+    });
+    {
+        let initialized = use_hook(|| Rc::new(Cell::new(false)));
+        use_effect(move || {
+            if !initialized.replace(true) { refresh.call(()); }
+        });
+    }
+    let settings_backend = backend.clone();
+    if granted() != Some(false) {
+        return rsx! {};
+    }
+    rsx! {
+        div { class: "app-layer__guide",
+            div { class: "po-error-banner", role: "status",
+                span { class: "po-error-banner__label", "Input Monitoring needed" }
+                span { class: "po-error-banner__message", "To close overlays with Escape, enable Input Monitoring and Accessibility, then restart PoE2 Holder." }
+                div { style: "display: flex; gap: 8px; flex-wrap: wrap;",
+                    crate::controls::PoButton {
+                        onclick: move |_| {
+                            let backend = settings_backend.clone();
+                            spawn(async move { backend.0.open_input_monitoring_settings().await; });
+                        },
+                        "Open Input Monitoring"
+                    }
+                    crate::controls::PoButton { onclick: move |_| refresh.call(()), "Re-check" }
                 }
             }
         }

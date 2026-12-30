@@ -132,6 +132,7 @@ pub fn price_summary(summary: &AppPriceSummary) -> api::PriceSummary {
         listings: summary.listings.iter().map(fetched_listing).collect(),
         is_cached: summary.is_cached,
         failed_fetch_batches: summary.failed_fetch_batches,
+        omitted_trade_filters: summary.omitted_trade_filters.clone(),
     }
 }
 

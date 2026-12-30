@@ -44,6 +44,18 @@ pub fn open_accessibility_settings() {
     imp::open_accessibility_settings();
 }
 
+pub fn is_input_monitoring_granted() -> bool {
+    #[cfg(target_os = "macos")]
+    { return macos::is_input_monitoring_granted(); }
+    #[cfg(not(target_os = "macos"))]
+    { true }
+}
+
+pub fn open_input_monitoring_settings() {
+    #[cfg(target_os = "macos")]
+    macos::open_input_monitoring_settings();
+}
+
 /// Sends the in-game advanced-copy key chord to the foreground window.
 pub fn send_advanced_copy() -> Result<(), String> {
     imp::send_advanced_copy()

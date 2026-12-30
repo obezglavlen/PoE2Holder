@@ -213,6 +213,7 @@ pub struct PriceSummary {
     pub listings: Vec<FetchedListing>,
     pub is_cached: bool,
     pub failed_fetch_batches: usize,
+    pub omitted_trade_filters: Vec<String>,
 }
 
 // MARK: - Fetched listings
@@ -746,9 +747,11 @@ mod tests {
         )
         .unwrap();
         assert_eq!(summary.query_mode, QueryMode::Similar);
+        assert!(summary.omitted_trade_filters.is_empty());
         assert_eq!(summary.matched[0].r#type, ModType::Explicit);
         let value = serde_json::to_value(&summary).unwrap();
         assert_eq!(value["currencyLabel"], "Divine");
+        assert_eq!(value["omittedTradeFilters"], serde_json::json!([]));
         assert_eq!(value["results"][0]["listing"]["item"]["frameType"], 2);
         assert_eq!(
             value["results"][0]["listing"]["listing"]["price"]["amount"],

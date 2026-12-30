@@ -9,6 +9,8 @@ const COMMANDS: &[&str] = &[
     "install_update",
     "check_accessibility",
     "open_accessibility_settings",
+    "check_input_monitoring",
+    "open_input_monitoring_settings",
     "open_external",
     "read_clipboard_text",
     "copy_to_clipboard",

@@ -9,7 +9,7 @@ use dioxus::prelude::*;
 
 use crate::backend::{AppState, BackendHandle};
 use crate::controls::{PoTabs, TabDef};
-use crate::item_kit::AccessibilityGuideView;
+use crate::item_kit::{AccessibilityGuideView, PermissionGuideView};
 use crate::screens::panel::{CheckPanel, PriceCheckPanel};
 use crate::screens::trade::SELECTED_TAB;
 use crate::screens::{CraftTab, ItemInfoTab, LiveSearchTab, OnboardingView, PriceCheckTab, SettingsView, TradeTab, WaystonesTab};
@@ -615,19 +615,14 @@ fn InputMonitoringBanner(backend: BackendHandle) -> Element {
     }
     rsx! {
         div { class: "app-layer__guide",
-            div { class: "po-error-banner", role: "status",
-                span { class: "po-error-banner__label", "Input Monitoring needed" }
-                span { class: "po-error-banner__message", "To close overlays with Escape, enable Input Monitoring and Accessibility, then restart PoE2 Holder." }
-                div { style: "display: flex; gap: 8px; flex-wrap: wrap;",
-                    crate::controls::PoButton {
-                        onclick: move |_| {
-                            let backend = settings_backend.clone();
-                            spawn(async move { backend.0.open_input_monitoring_settings().await; });
-                        },
-                        "Open Input Monitoring"
-                    }
-                    crate::controls::PoButton { onclick: move |_| refresh.call(()), "Re-check" }
-                }
+            PermissionGuideView {
+                title: "Input Monitoring needed".to_string(),
+                message: "To close overlays with Escape, enable Input Monitoring and Accessibility, then restart PoE2 Holder.".to_string(),
+                on_open_settings: move |_| {
+                    let backend = settings_backend.clone();
+                    spawn(async move { backend.0.open_input_monitoring_settings().await; });
+                },
+                on_recheck: Some(refresh),
             }
         }
     }

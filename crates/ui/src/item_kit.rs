@@ -771,6 +771,38 @@ pub fn ItemPastePrompt(hotkey: HotkeySettings, is_windows: bool) -> Element {
     }
 }
 
+/// Compact permission notice shared by the main-window warnings.
+#[component]
+pub fn PermissionGuideView(
+    title: String,
+    message: String,
+    on_open_settings: EventHandler<()>,
+    #[props(default)] on_recheck: Option<EventHandler<()>>,
+) -> Element {
+    rsx! {
+        div { class: "accessibility-guide", role: "status",
+            div { class: "accessibility-guide__text",
+                span { class: "accessibility-guide__title", "{title}" }
+                span { class: "accessibility-guide__body", "{message}" }
+            }
+            PoButton {
+                kind: ButtonKind::Primary,
+                compact: true,
+                onclick: move |_| on_open_settings.call(()),
+                "Open Settings"
+            }
+            if let Some(on_recheck) = on_recheck {
+                PoButton {
+                    kind: ButtonKind::Quiet,
+                    compact: true,
+                    onclick: move |_| on_recheck.call(()),
+                    "Re-check"
+                }
+            }
+        }
+    }
+}
+
 /// Explains why auto-copy needs Accessibility and how to grant it (`AccessibilityGuideView`).
 #[component]
 pub fn AccessibilityGuideView(
@@ -781,28 +813,11 @@ pub fn AccessibilityGuideView(
     let title = "Accessibility permission needed";
     if compact {
         rsx! {
-            div { class: "accessibility-guide",
-                div { class: "accessibility-guide__text",
-                    span { class: "accessibility-guide__title", "{title}" }
-                    span {
-                        class: "accessibility-guide__body",
-                        "Auto-copy cannot send Control+Option+Command+C without it. Enable Poe2Holder in System Settings → Privacy & Security → Accessibility."
-                    }
-                }
-                PoButton {
-                    kind: ButtonKind::Primary,
-                    compact: true,
-                    onclick: move |_| on_open_settings.call(()),
-                    "Open Settings"
-                }
-                if let Some(on_recheck) = on_recheck {
-                    PoButton {
-                        kind: ButtonKind::Quiet,
-                        compact: true,
-                        onclick: move |_| on_recheck.call(()),
-                        "Re-check"
-                    }
-                }
+            PermissionGuideView {
+                title: title.to_string(),
+                message: "Auto-copy cannot send Control+Option+Command+C without it. Enable Poe2Holder in System Settings → Privacy & Security → Accessibility.".to_string(),
+                on_open_settings,
+                on_recheck,
             }
         }
     } else {

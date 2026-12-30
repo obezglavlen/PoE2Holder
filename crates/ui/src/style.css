@@ -175,6 +175,9 @@ button:disabled {
   flex: none;
   padding: 10px 10px 0;
 }
+.app-layer__guide + .po-tabs {
+  margin-top: 10px;
+}
 .app-layer__pages {
   position: relative;
   flex: 1 1 auto;

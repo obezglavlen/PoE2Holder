@@ -3,6 +3,8 @@
 
 pub mod commands;
 mod controller;
+#[cfg(target_os = "macos")]
+mod escape;
 pub mod convert;
 pub mod models;
 pub mod panel;

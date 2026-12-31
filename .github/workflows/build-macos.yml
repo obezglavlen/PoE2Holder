@@ -81,6 +81,9 @@ jobs:
 
       - name: Build app
         run: |
+          if [[ '${{ steps.macos-signing.outputs.developer_id }}' == 'false' ]]; then
+            unset APPLE_CERTIFICATE APPLE_CERTIFICATE_PASSWORD
+          fi
           cargo tauri build --target ${{ matrix.target }} --bundles app --config src-tauri/tauri.updater.conf.json
 
       - name: Verify macOS signing identity

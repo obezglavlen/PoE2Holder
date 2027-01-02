@@ -14,6 +14,8 @@ pub struct StatCondition {
     #[serde(default)]
     pub value: Option<ValueRange>,
     pub disabled: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub option: Option<u64>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -227,7 +229,7 @@ impl PseudoConverter {
     fn is_convertible(type_: ModType) -> bool {
         matches!(
             type_,
-            ModType::Explicit | ModType::Fractured | ModType::Crafted
+            ModType::Explicit | ModType::Fractured | ModType::Crafted | ModType::Desecrated
         )
     }
 
@@ -280,12 +282,7 @@ impl PseudoConverter {
 
         if let Some(item) = item {
             let has_local_es = parsed_item_derived(item).energy_shield.is_some();
-            let mods = item.typed_mods().into_iter().chain(
-                item.corrupted_mods
-                    .iter()
-                    .cloned()
-                    .map(|m| (m, ModType::Enchant)),
-            );
+            let mods = item.typed_mods();
             for (mod_, mod_type) in mods {
                 if let Some(count) = counted.get_mut(&(mod_type, mod_.text.clone())) {
                     if *count > 0 {
@@ -336,6 +333,7 @@ impl PseudoConverter {
                     max: Some((total * 1.2).ceil()),
                 }),
                 disabled: false,
+                option: None,
             });
             conversion.pseudo_ids.push(id.to_string());
             conversion.consumed_indices.extend(indices.iter().copied());
@@ -446,6 +444,64 @@ impl PseudoConverter {
 
     fn parse(mod_: &Mod) -> Option<(Vec<BaseStat>, f64)> {
         parse_stat_text(mod_.text.trim(), mod_.values.first().copied())
+    }
+}
+
+/// A total can replace its component filters only if all contributions are known.
+#[derive(Debug, Default, PartialEq)]
+pub struct CombinedStat {
+    pub total: f64,
+    pub indices: HashSet<usize>,
+}
+
+impl ParsedItem {
+    pub fn combined_stats(&self) -> (Option<CombinedStat>, Option<CombinedStat>) {
+        let mut attributes = Some(CombinedStat::default());
+        let mut elemental = Some(CombinedStat::default());
+        for (index, (modifier, _)) in self.typed_mods().iter().enumerate() {
+            let text = modifier.text.to_ascii_lowercase();
+            let parsed = PseudoConverter::parse(modifier);
+            if ["strength", "dexterity", "intelligence", "attributes"]
+                .iter()
+                .any(|key| text.contains(key))
+            {
+                if let Some((stats, value)) = &parsed {
+                    if let Some(total) = &mut attributes {
+                        total.total += *value * stats.len() as f64;
+                        total.indices.insert(index);
+                    }
+                } else if !text.contains("attribute requirements") {
+                    attributes = None;
+                }
+            }
+            if text.contains("resistance")
+                && (!text.contains("chaos resistance")
+                    || text.contains("fire")
+                    || text.contains("cold")
+                    || text.contains("lightning"))
+            {
+                if let Some((stats, value)) = &parsed {
+                    if let Some(total) = &mut elemental {
+                        let count = stats
+                            .iter()
+                            .filter(|s| {
+                                matches!(s, BaseStat::Fire | BaseStat::Cold | BaseStat::Lightning)
+                            })
+                            .count();
+                        total.total += *value * count as f64;
+                        if count > 0 && !stats.contains(&BaseStat::Chaos) {
+                            total.indices.insert(index);
+                        }
+                    }
+                } else {
+                    elemental = None;
+                }
+            }
+        }
+        (
+            attributes.filter(|s| s.total > 0.0),
+            elemental.filter(|s| s.total > 0.0),
+        )
     }
 }
 

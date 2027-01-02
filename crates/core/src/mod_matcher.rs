@@ -9,14 +9,13 @@ use crate::item::{Mod, ParsedItem};
 use crate::stat_templates::StatTemplates;
 
 /// Maps parsed item mod text to trade API stat IDs.
-/// Works by fuzzy-matching mod text against the stat entries from /data/stats.
+/// Index exact templates by text and prefer the modifier's own trade group.
 pub struct ModMatcher {
     inner: RwLock<MatcherInner>,
 }
 
 struct MatcherInner {
-    stats: Vec<StatEntry>,
-    stat_index: HashMap<String, Vec<StatEntry>>, // lowercase word → entries
+    stat_index: HashMap<String, Vec<StatEntry>>,
     stat_id_set: HashSet<String>,
     is_loaded: bool,
 }
@@ -31,7 +30,6 @@ impl ModMatcher {
     pub fn new() -> Self {
         ModMatcher {
             inner: RwLock::new(MatcherInner {
-                stats: Vec::new(),
                 stat_index: HashMap::new(),
                 stat_id_set: HashSet::new(),
                 is_loaded: false,
@@ -45,27 +43,16 @@ impl ModMatcher {
 
         let mut stat_index: HashMap<String, Vec<StatEntry>> = HashMap::new();
         for entry in entries {
-            let text = entry.text.to_lowercase();
-            for word in text.split_whitespace() {
-                if word.chars().count() < 2 {
-                    continue;
-                }
-                let trimmed = word.trim_matches(is_punctuation_char);
-                if trimmed.chars().count() < 2 {
-                    continue;
-                }
-                stat_index
-                    .entry(trimmed.to_string())
-                    .or_default()
-                    .push(entry.clone());
-            }
+            stat_index
+                .entry(StatTemplates::normalize(&entry.text))
+                .or_default()
+                .push(entry.clone());
         }
 
         let mut inner = self
             .inner
             .write()
             .unwrap_or_else(|poisoned| poisoned.into_inner());
-        inner.stats = entries.to_vec();
         inner.stat_index = stat_index;
         inner.stat_id_set = entries.iter().map(|e| e.id.clone()).collect();
         inner.is_loaded = true;
@@ -96,304 +83,210 @@ impl ModMatcher {
             .clone()
     }
 
-    /// Match a single mod to the best stat entry. Returns the stat ID and confidence 0-1.
     pub fn match_mod(&self, mod_: &Mod, type_: ModType) -> Option<MatchResult> {
-        let inner = self
-            .inner
+        self.inner
             .read()
-            .unwrap_or_else(|poisoned| poisoned.into_inner());
-        if !inner.is_loaded {
-            return None;
-        }
-
-        let search_text = mod_.text.to_lowercase();
-
-        // 1. Exact match on full text
-        if let Some(e) = inner
-            .stats
-            .iter()
-            .find(|s| !is_local_stat(s) && s.text.to_lowercase() == search_text)
-        {
-            return Some(MatchResult {
-                stat_id: e.id.clone(),
-                confidence: 1.0,
-                text: e.text.clone(),
-            });
-        }
-
-        // 2. Find the numeric template: replace numbers with #
-        let numeric_template = replace_numbers_with_hash(&search_text);
-        let mut numeric_fallback: Option<&StatEntry> = None;
-        for stat in &inner.stats {
-            if is_local_stat(stat) {
-                continue;
-            }
-            if replace_numbers_with_hash(&stat.text.to_lowercase()) == numeric_template {
-                if stat.r#type.as_deref() == Some(type_.raw_value()) {
-                    return Some(MatchResult {
-                        stat_id: stat.id.clone(),
-                        confidence: 0.95,
-                        text: stat.text.clone(),
-                    });
-                }
-                if numeric_fallback.is_none()
-                    && (stat.r#type.is_none() || stat.r#type.as_deref() == Some("explicit"))
-                {
-                    numeric_fallback = Some(stat);
-                }
-            }
-        }
-        if let Some(n) = numeric_fallback {
-            return Some(MatchResult {
-                stat_id: n.id.clone(),
-                confidence: 0.95,
-                text: n.text.clone(),
-            });
-        }
-
-        // 3. Word-level scoring
-        let mod_words = words(&search_text);
-
-        if mod_words.is_empty() {
-            return None;
-        }
-
-        let mut best_score: f64 = 0.0;
-        let mut best_stat: Option<&StatEntry> = None;
-        let mut best_size_diff = usize::MAX;
-        let mut best_word_count = usize::MAX;
-
-        // Score candidates from the index
-        let mut candidates: HashSet<StatEntry> = HashSet::new();
-        for word in &mod_words {
-            if let Some(matches) = inner.stat_index.get(word) {
-                candidates.extend(matches.iter().cloned());
-            }
-        }
-
-        // If no word-level matches, try substring
-        if candidates.is_empty() {
-            for entry in &inner.stats {
-                let entry_text = entry.text.to_lowercase();
-                if entry_text.contains(&search_text) || search_text.contains(&entry_text) {
-                    candidates.insert(entry.clone());
-                }
-            }
-        }
-
-        for entry in &candidates {
-            if is_local_stat(entry) {
-                continue;
-            }
-            let stat_text = entry.text.to_lowercase();
-            let stat_word_count = words(&stat_text).len();
-            let mod_word_count = mod_words.len();
-            let size_diff = stat_word_count.abs_diff(mod_word_count);
-            let score = score_match(&stat_text, &mod_words, type_, entry.r#type.as_deref());
-
-            // Prefer the shortest matching entry: break ties by word count closest to the mod's.
-            let is_better = if score > best_score {
-                true
-            } else if score == best_score && best_stat.is_some() && score > 0.0 {
-                if size_diff != best_size_diff {
-                    size_diff < best_size_diff
-                } else {
-                    stat_word_count < best_word_count
-                }
-            } else {
-                false
-            };
-
-            if is_better {
-                best_score = score;
-                best_stat = Some(entry);
-                best_size_diff = size_diff;
-                best_word_count = stat_word_count;
-            }
-        }
-
-        let best = best_stat?;
-        if best_score <= 0.3 {
-            return None;
-        }
-
-        Some(MatchResult {
-            stat_id: best.id.clone(),
-            confidence: best_score,
-            text: best.text.clone(),
-        })
+            .unwrap_or_else(|e| e.into_inner())
+            .lookup(mod_, type_, false, false)
     }
 
-    /// Match all mods from a parsed item and return matched + unmatched lists.
-    /// When `selected_indices` is non-nil, only mods at those indices (into `item.allMods`) are matched.
+    /// Indices refer to the clipboard order, even when a wrapped stat spans several rows.
     pub fn match_all(
         &self,
         item: &ParsedItem,
         selected_indices: Option<&HashSet<usize>>,
     ) -> (Vec<ModMatch>, Vec<Mod>) {
-        if !self.is_loaded() {
-            return (Vec::new(), item.all_mods());
-        }
-
-        let mut matched: Vec<ModMatch> = Vec::new();
-        let mut unmatched: Vec<Mod> = Vec::new();
-
-        let all_types: [(&[Mod], ModType); 6] = [
-            (&item.implicit_mods, ModType::Implicit),
-            (&item.explicit_mods, ModType::Explicit),
-            (&item.crafted_mods, ModType::Crafted),
-            (&item.fractured_mods, ModType::Fractured),
-            (&item.enchant_mods, ModType::Enchant),
-            (&item.rune_mods, ModType::Rune),
-        ];
-
-        let mut index = 0usize;
-        for (mods, mod_type) in all_types {
-            for mod_ in mods {
-                let current = index;
-                index += 1;
-                if let Some(selected) = selected_indices {
-                    if !selected.contains(&current) {
-                        continue;
+        let inner = self.inner.read().unwrap_or_else(|e| e.into_inner());
+        let mods = item.typed_mods();
+        let stats = crate::item::parsed_item_derived(item);
+        let class = item
+            .item_class
+            .as_deref()
+            .unwrap_or("")
+            .to_ascii_lowercase();
+        let staff = matches!(class.as_str(), "staves" | "staffs" | "staff");
+        let selected = |index| selected_indices.is_none_or(|set| set.contains(&index));
+        let mut matched = Vec::new();
+        let mut unmatched = Vec::new();
+        let mut index = 0;
+        while index < mods.len() {
+            let source_index = index;
+            let (mut modifier, kind) = mods[index].clone();
+            index += 1;
+            if !selected(source_index) {
+                continue;
+            }
+            let kind = if item.name == "Megalomaniac" && modifier.text.starts_with("Allocates ") {
+                ModType::Enchant
+            } else {
+                kind
+            };
+            let lookup = |m: &Mod| {
+                let key = StatTemplates::normalize(&m.text);
+                let local = is_local_property_mod(&stats, &key)
+                    || (class.starts_with("stave") && key == "#% more spell damage");
+                inner.lookup(m, kind, local, staff)
+            };
+            let mut result = lookup(&modifier);
+            // The UI may have parsed the clipboard before the trade catalogue loaded.
+            if result.is_none() {
+                let mut joined = modifier.clone();
+                for next in index..(index + 3).min(mods.len()) {
+                    let (line, next_kind) = &mods[next];
+                    if *next_kind != kind || line.tier != modifier.tier || lookup(line).is_some() {
+                        break;
+                    }
+                    joined.text.push(' ');
+                    joined.text.push_str(&line.text);
+                    joined.values.extend_from_slice(&line.values);
+                    joined.roll_range = joined.roll_range.or(line.roll_range);
+                    if let Some(found) = lookup(&joined) {
+                        result = Some(found);
+                        modifier = joined;
+                        index = next + 1;
+                        break;
                     }
                 }
-                if let Some(result) = self.match_item_mod(item, mod_, mod_type) {
-                    matched.push(ModMatch {
-                        r#mod: mod_.clone(),
-                        result,
-                        r#type: mod_type,
-                    });
-                } else {
-                    unmatched.push(mod_.clone());
+            }
+            if let Some(result) = result {
+                matched.push(ModMatch {
+                    index: source_index,
+                    r#mod: modifier,
+                    result,
+                    r#type: kind,
+                });
+            } else {
+                unmatched.push(modifier);
+            }
+        }
+        (matched, unmatched)
+    }
+}
+
+impl MatcherInner {
+    fn lookup(
+        &self,
+        modifier: &Mod,
+        kind: ModType,
+        local: bool,
+        staff: bool,
+    ) -> Option<MatchResult> {
+        let key = StatTemplates::normalize(&modifier.text);
+        let mut keys = vec![key.clone()];
+        if let Some(prefix) = key.strip_suffix(" to level of all fire spells") {
+            keys.push(format!("{prefix} to level of all fire spell skills"));
+        }
+        if matches!(
+            key.as_str(),
+            "#% increased gold found in map" | "#% increased gold found in this area"
+        ) {
+            keys.push(format!("{key} (gold piles)"));
+        }
+        if matches!(
+            key.as_str(),
+            "map contains # additional rare chests"
+                | "area contains # additional rare chests"
+                | "map contains # additional rare chest"
+                | "area contains # additional rare chest"
+        ) {
+            keys.push(
+                key.replace("# additional rare chests", "an additional rare chest")
+                    .replace("# additional rare chest", "an additional rare chest"),
+            );
+        }
+        if key.contains("favours at ritual altars") && key.ends_with("costs #% reduced tribute") {
+            keys.push(key.replace("reduced tribute", "increased tribute"));
+        }
+
+        let mut best = None;
+        for (order, key) in keys.iter().enumerate() {
+            for suffix in ["", " (local)"] {
+                if !local && !suffix.is_empty() {
+                    continue;
+                }
+                let template = format!("{key}{suffix}");
+                for stat in self.stat_index.get(&template).into_iter().flatten() {
+                    let group = match stat
+                        .r#type
+                        .as_deref()
+                        .or_else(|| stat.id.split_once('.').map(|(group, _)| group))
+                    {
+                        Some(t)
+                            if t == kind.raw_value()
+                                || (kind == ModType::Rune && t == "augment") =>
+                        {
+                            0
+                        }
+                        Some("explicit") | None => 1,
+                        Some("pseudo") => 2,
+                        _ => continue,
+                    };
+                    if !fixed_numbers_match(&stat.text, &modifier.values) {
+                        continue;
+                    }
+                    let staff_roll = staff
+                        && key == "#% more spell damage"
+                        && stat.id.ends_with(".stat_2886964002");
+                    let rank = (
+                        group,
+                        local && suffix.is_empty(),
+                        order,
+                        !staff_roll,
+                        stat.text != modifier.text,
+                        !stat.text.contains('#'),
+                    );
+                    if best.is_none_or(|(previous, _)| rank < previous) {
+                        best = Some((rank, stat));
+                    }
                 }
             }
         }
-
-        (matched, unmatched)
-    }
-
-    fn match_item_mod(&self, item: &ParsedItem, mod_: &Mod, type_: ModType) -> Option<MatchResult> {
-        let template = replace_numbers_with_hash(&mod_.text.to_lowercase());
-        if is_local_property_mod(item, &template) {
-            let inner = self
-                .inner
-                .read()
-                .unwrap_or_else(|poisoned| poisoned.into_inner());
-            let local_text = format!("{} (local)", template.trim_start_matches('+'));
-            let candidates: Vec<_> = inner
-                .stats
-                .iter()
-                .filter(|stat| {
-                    replace_numbers_with_hash(&stat.text.to_lowercase()).trim_start_matches('+')
-                        == local_text
-                })
-                .collect();
-            if !candidates.is_empty() {
-                let stat = candidates
-                    .iter()
-                    .find(|s| s.r#type.as_deref() == Some(type_.raw_value()))
-                    .or_else(|| {
-                        candidates
-                            .iter()
-                            .find(|s| s.r#type.is_none() || s.r#type.as_deref() == Some("explicit"))
-                    })?;
-                return Some(MatchResult {
-                    stat_id: stat.id.clone(),
-                    confidence: 0.95,
-                    text: stat.text.clone(),
-                });
-            }
-        }
-        self.match_mod(mod_, type_)
+        let (_, entry) = best?;
+        Some(MatchResult {
+            stat_id: entry.id.clone(),
+            confidence: 1.0,
+            text: entry.text.clone(),
+        })
     }
 }
 
-// MARK: - Private
-
-fn is_local_stat(stat: &StatEntry) -> bool {
-    stat.text.to_ascii_lowercase().ends_with(" (local)")
+fn slots(text: &str) -> impl Iterator<Item = &str> {
+    static SLOTS: OnceLock<Regex> = OnceLock::new();
+    SLOTS
+        .get_or_init(|| Regex::new(r"#|[+-]?\d+(?:\.\d+)?").unwrap())
+        .find_iter(text)
+        .map(|m| m.as_str())
 }
 
-// These modifiers affect an item's own displayed property when it has that property.
-// Trade distinguishes those stats with a "(Local)" suffix, absent from clipboard text.
-fn is_local_property_mod(item: &ParsedItem, template: &str) -> bool {
-    let stats = crate::item::parsed_item_derived(item);
-    match template.trim_start_matches('+') {
+fn fixed_numbers_match(template: &str, values: &[f64]) -> bool {
+    slots(template)
+        .enumerate()
+        .all(|(i, slot)| slot == "#" || slot.parse::<f64>().ok().as_ref() == values.get(i))
+}
+
+fn is_local_property_mod(stats: &crate::item::DerivedStats, template: &str) -> bool {
+    match template {
         "#% increased armour" | "# to armour" => stats.armour.is_some(),
         "#% increased evasion rating" | "# to evasion rating" => stats.evasion.is_some(),
         "#% increased energy shield" | "# to maximum energy shield" => {
             stats.energy_shield.is_some()
         }
         "#% increased block chance" => stats.block_chance.is_some(),
-        "#% increased attack speed" => stats.attacks_per_second.is_some(),
-        "# to accuracy rating" => stats.attacks_per_second.is_some(),
+        "#% increased attack speed" | "# to accuracy rating" => stats.attacks_per_second.is_some(),
         "#% increased critical hit chance" | "#% increased critical strike chance" => {
             stats.attacks_per_second.is_some() && stats.crit_chance.is_some()
         }
         "#% increased physical damage" => stats.physical_damage_min.is_some(),
-        _ => false,
-    }
-}
-
-fn is_punctuation_char(c: char) -> bool {
-    // Approximates CharacterSet.punctuationCharacters: Unicode P* categories.
-    // ASCII math/currency symbols like '+' are symbols, not punctuation, so keep them.
-    if c.is_ascii() {
-        c.is_ascii_punctuation()
-            && !matches!(c, '+' | '<' | '>' | '=' | '^' | '`' | '|' | '~' | '$')
-    } else {
-        !c.is_alphanumeric() && !c.is_whitespace() && !c.is_control()
-    }
-}
-
-fn words(text: &str) -> HashSet<String> {
-    text.split_whitespace()
-        .map(|w| w.trim_matches(is_punctuation_char).to_string())
-        .filter(|w| w.chars().count() >= 2)
-        .collect()
-}
-
-/// Jaccard-style word overlap: common / union, with a size-difference penalty.
-fn score_match(
-    stat_text: &str,
-    mod_words: &HashSet<String>,
-    type_: ModType,
-    stat_type: Option<&str>,
-) -> f64 {
-    let stat_words = words(stat_text);
-    let common = mod_words.intersection(&stat_words).count();
-    let union = mod_words.union(&stat_words).count();
-    let mut score = common as f64 / union.max(1) as f64;
-
-    // Penalize size difference so a long stat that merely contains the mod words loses.
-    score -= stat_words.len().abs_diff(mod_words.len()) as f64 * 0.02;
-
-    // A stat conditional on "per ..." (e.g. "per blue socketed gem") must not match a plain mod.
-    if stat_words.contains("per") && !mod_words.contains("per") {
-        score *= 0.2;
-    }
-
-    if stat_type == Some(type_.raw_value()) {
-        score += 0.05;
-    } else if stat_type.is_none() && type_ == ModType::Explicit {
-        // keep score as-is
-    } else if stat_type.is_some() {
-        score -= 0.05;
-    }
-
-    score.clamp(0.0, 1.0)
-}
-
-fn number_regex() -> Option<&'static Regex> {
-    static RE: OnceLock<Option<Regex>> = OnceLock::new();
-    RE.get_or_init(|| Regex::new(r"\d+(?:\.\d+)?").ok())
-        .as_ref()
-}
-
-fn replace_numbers_with_hash(text: &str) -> String {
-    match number_regex() {
-        Some(re) => re.replace_all(text, "#").into_owned(),
-        None => text.to_string(),
+        _ if template.starts_with("adds # to # ") && template.ends_with(" damage") => {
+            stats.attacks_per_second.is_some()
+        }
+        _ => {
+            crate::modifier_selection::is_defence_roll(template)
+                && (stats.armour.is_some()
+                    || stats.evasion.is_some()
+                    || stats.energy_shield.is_some()
+                    || stats.ward.is_some())
+        }
     }
 }
 
@@ -408,12 +301,33 @@ pub struct MatchResult {
 
 #[derive(Debug, Clone, PartialEq)]
 pub struct ModMatch {
+    pub index: usize,
     pub r#mod: Mod,
     pub result: MatchResult,
     pub r#type: ModType,
 }
 
 impl ModMatch {
+    /// Only placeholders are rolled values. Literal numbers identify the stat.
+    pub fn rolls(&self) -> Vec<f64> {
+        slots(&self.result.text)
+            .zip(&self.r#mod.values)
+            .filter_map(|(slot, value)| (slot == "#").then_some(*value))
+            .collect()
+    }
+
+    pub fn trade_value(&self) -> Option<f64> {
+        let rolls = self.rolls();
+        match rolls.as_slice() {
+            [low, high]
+                if self.r#mod.text.starts_with("Adds ") && self.r#mod.text.contains("Damage") =>
+            {
+                Some((low + high) / 2.0)
+            }
+            _ => rolls.first().copied(),
+        }
+    }
+
     pub fn id(&self) -> String {
         format!("{}{}", self.result.stat_id, self.r#mod.text)
     }
@@ -428,6 +342,7 @@ pub enum ModType {
     Fractured,
     Enchant,
     Rune,
+    Desecrated,
 }
 
 impl ModType {
@@ -439,10 +354,11 @@ impl ModType {
             ModType::Fractured => "fractured",
             ModType::Enchant => "enchant",
             ModType::Rune => "rune",
+            ModType::Desecrated => "desecrated",
         }
     }
 
-    pub fn all_cases() -> [ModType; 6] {
+    pub fn all_cases() -> [ModType; 7] {
         [
             ModType::Explicit,
             ModType::Implicit,
@@ -450,6 +366,7 @@ impl ModType {
             ModType::Fractured,
             ModType::Enchant,
             ModType::Rune,
+            ModType::Desecrated,
         ]
     }
 
@@ -461,6 +378,7 @@ impl ModType {
             ModType::Fractured => "Fractured",
             ModType::Enchant => "Enchant",
             ModType::Rune => "Rune",
+            ModType::Desecrated => "Desecrated",
         }
     }
 }
@@ -499,16 +417,12 @@ impl Hash for StatEntry {
 }
 
 impl ParsedItem {
-    /// All mods in display order: implicit, explicit, crafted, fractured, enchant, rune.
+    /// Append new groups after the original six to preserve saved search indices.
     pub fn all_mods(&self) -> Vec<Mod> {
-        let mut mods = Vec::new();
-        mods.extend(self.implicit_mods.iter().cloned());
-        mods.extend(self.explicit_mods.iter().cloned());
-        mods.extend(self.crafted_mods.iter().cloned());
-        mods.extend(self.fractured_mods.iter().cloned());
-        mods.extend(self.enchant_mods.iter().cloned());
-        mods.extend(self.rune_mods.iter().cloned());
-        mods
+        self.typed_mods()
+            .into_iter()
+            .map(|(modifier, _)| modifier)
+            .collect()
     }
 
     /// Same order as `all_mods`, paired with each mod's category.
@@ -545,6 +459,18 @@ impl ParsedItem {
                 .map(|m| (m, ModType::Enchant)),
         );
         mods.extend(self.rune_mods.iter().cloned().map(|m| (m, ModType::Rune)));
+        mods.extend(
+            self.desecrated_mods
+                .iter()
+                .cloned()
+                .map(|m| (m, ModType::Desecrated)),
+        );
+        mods.extend(
+            self.corrupted_mods
+                .iter()
+                .cloned()
+                .map(|m| (m, ModType::Implicit)),
+        );
         mods
     }
 }

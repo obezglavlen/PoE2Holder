@@ -103,6 +103,12 @@ pub trait Backend {
     fn app_state(&self) -> BackendFuture<AppState>;
     fn read_clipboard_text(&self) -> BackendFuture<Option<String>>;
     fn copy_to_clipboard(&self, text: String) -> BackendFuture<()>;
+    fn price_modifier_defaults(
+        &self,
+        item: ParsedItem,
+    ) -> BackendFuture<poe2holder_core::PriceModifiers> {
+        Box::pin(async move { poe2holder_core::PriceModifiers::from_item(&item) })
+    }
     fn price_check(&self, payload: PriceCheckPayload) -> BackendFuture<Result<PriceSummary, String>>;
     fn set_league(&self, league: String) -> BackendFuture<Result<(), String>>;
     fn open_trade_url(&self, league: String, search_id: Option<String>) -> BackendFuture<()>;
@@ -1129,6 +1135,7 @@ fn mock_summary(payload: &PriceCheckPayload) -> PriceSummary {
         is_cached: false,
         failed_fetch_batches: 0,
         omitted_trade_filters: Vec::new(),
+        trade_query: None,
     }
 }
 
@@ -1171,11 +1178,13 @@ mod tests {
         item.explicit_mods.push(Mod {
             text: "+80 to maximum Life".to_string(),
             tier: Some(2),
+            roll_range: None,
             values: vec![80.0],
         });
         let payload = PriceCheckPayload {
             item,
             selected_mod_indices: Some(vec![0]),
+            modifier_filters: Default::default(),
             base_stats: BaseStatFilters::default(),
             filter_by_base: true,
             smart_search: true,

@@ -1284,6 +1284,21 @@ button:disabled {
   flex-direction: column;
   overflow: hidden;
 }
+.mod-filter {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  color: var(--text-primary);
+  font-size: 13px;
+}
+.mod-filter .mod-row {
+  min-width: 0;
+  flex: 1;
+}
+.mod-filter .item-card__stat-input {
+  flex: none;
+  width: 6ch;
+}
 .mod-row {
   display: flex;
   align-items: flex-start;

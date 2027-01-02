@@ -129,13 +129,15 @@ pub struct BaseStatFilters {
     pub spirit: Option<RangeFilter>,
 }
 
-/// `price_check` payload: `{item, selectedModIndices, baseStats, filterByBase, smartSearch, league}`.
+/// `price_check` payload, including optional modifier minimums and combined totals.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct PriceCheckPayload {
     pub item: ParsedItem,
     #[serde(default)]
     pub selected_mod_indices: Option<Vec<usize>>,
+    #[serde(default)]
+    pub modifier_filters: poe2holder_core::ModifierFilters,
     #[serde(default)]
     pub base_stats: BaseStatFilters,
     #[serde(default = "default_filter_by_base")]
@@ -214,6 +216,8 @@ pub struct PriceSummary {
     pub is_cached: bool,
     pub failed_fetch_batches: usize,
     pub omitted_trade_filters: Vec<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub trade_query: Option<TradeTabQuery>,
 }
 
 // MARK: - Fetched listings
@@ -429,6 +433,8 @@ pub struct StatCondition {
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct StatRange {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub option: Option<u64>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub min: Option<f64>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -731,9 +737,15 @@ mod tests {
         let mut value = serde_json::to_value(&omitted).unwrap();
         value["filterByBase"] = false.into();
         value["smartSearch"] = false.into();
+        value["modifierFilters"] = serde_json::json!({
+            "minimums": {"0": 42, "1": null}, "totalAttributes": 60
+        });
         let decoded = serde_json::from_value::<PriceCheckPayload>(value).unwrap();
         assert!(!decoded.filter_by_base);
         assert!(!decoded.smart_search);
+        assert_eq!(decoded.modifier_filters.minimums[&0], Some(42.0));
+        assert_eq!(decoded.modifier_filters.minimums[&1], None);
+        assert_eq!(decoded.modifier_filters.total_attributes, Some(60.0));
         let base = serde_json::to_value(&omitted.base_stats).unwrap();
         assert_eq!(base["dps"]["min"], 10.0);
         assert!(base["dps"].get("max").is_none());

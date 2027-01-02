@@ -28,7 +28,6 @@ use poe2holder_app::trade::{
 use poe2holder_app::trade_query::RangeFilter as AppRangeFilter;
 use poe2holder_app::trade_tab_query::{
     TradeFilterInputState as AppTradeFilterInputState, TradeStatRow as AppTradeStatRow,
-    TradeTabQuery as AppTradeTabQuery,
 };
 use poe2holder_core::{
     CraftCostEstimate as CoreCraftCostEstimate, ModMatch as CoreModMatch, StatEntry,
@@ -133,6 +132,10 @@ pub fn price_summary(summary: &AppPriceSummary) -> api::PriceSummary {
         is_cached: summary.is_cached,
         failed_fetch_batches: summary.failed_fetch_batches,
         omitted_trade_filters: summary.omitted_trade_filters.clone(),
+        trade_query: summary
+            .trade_query
+            .as_ref()
+            .and_then(|query| trade_tab_query_from_app(query).ok()),
     }
 }
 
@@ -383,7 +386,9 @@ pub fn trade_search_result(result: &AppTradeSearchResult) -> api::TradeSearchRes
 }
 
 /// Live searches build the `app` query type (Serialize only); the wire shape is identical.
-pub fn trade_tab_query_from_app(query: &AppTradeTabQuery) -> Result<api::TradeTabQuery, String> {
+pub fn trade_tab_query_from_app(
+    query: &impl serde::Serialize,
+) -> Result<api::TradeTabQuery, String> {
     let value = serde_json::to_value(query).map_err(|error| error.to_string())?;
     serde_json::from_value(value).map_err(|error| error.to_string())
 }

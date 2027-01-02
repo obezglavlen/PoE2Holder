@@ -1,7 +1,5 @@
 //! Price Check tab (port of `UI/PriceCheckView.swift`).
 
-use std::collections::HashSet;
-
 use dioxus::prelude::*;
 use poe2holder_core::{ItemParser, ParsedItem};
 
@@ -9,7 +7,9 @@ use crate::backend::{AppState, BackendHandle, BaseStatFilters, PriceCheckPayload
 use crate::commerce::{load_price_history, PriceHistory, PriceSummaryView};
 use crate::controls::{ButtonKind, PoButton, PoSwitch};
 use crate::icons::{Icon, Icons};
-use crate::item_card::{ItemCard, ItemCardData, ItemCardModToggles, ItemCardStatEditor};
+use crate::item_card::{
+    ItemCard, ItemCardData, ItemCardModToggles, ItemCardStatEditor, PriceModifiers,
+};
 use crate::item_kit::{
     rarity_color, relevant_base_stat_indices, requires_mod_selection, BaseStatFilter,
     BaseStatFiltersExt, ItemPastePrompt, PoErrorBanner,
@@ -22,7 +22,7 @@ use crate::screens::SETTINGS_LEAGUE;
 struct PriceCheckState {
     league: Signal<String>,
     parsed_item: Signal<Option<ParsedItem>>,
-    enabled_mod_indices: Signal<HashSet<usize>>,
+    enabled_mod_indices: Signal<PriceModifiers>,
     base_stat_filters: Signal<Vec<BaseStatFilter>>,
     filter_equipment_stats: Signal<bool>,
     filter_by_base: Signal<bool>,
@@ -67,7 +67,7 @@ impl PriceCheckState {
         search_generation.set(search_generation() + 1);
         is_loading.set(false);
         parsed_item.set(None);
-        enabled_mod_indices.set(HashSet::new());
+        enabled_mod_indices.set(PriceModifiers::default());
         base_stat_filters.set(BaseStatFilter::hydrated(None));
         price_summary.set(None);
         error.set(None);
@@ -105,39 +105,21 @@ impl PriceCheckState {
                 }
                 return;
             };
-            search_generation.set(search_generation() + 1);
+            let generation = search_generation() + 1;
+            search_generation.set(generation);
+            is_loading.set(true);
+            let defaults = backend.0.price_modifier_defaults(item.clone()).await;
+            if generation != search_generation() {
+                return;
+            }
             is_loading.set(false);
-            enabled_mod_indices.set((0..item.all_mods().len()).collect());
-            base_stat_filters.set(BaseStatFilter::hydrated(Some(&item)));
+            enabled_mod_indices.set(defaults);
+            base_stat_filters.set(BaseStatFilter::for_price_check(&item));
             parsed_item.set(Some(item));
             price_summary.set(None);
             error.set(None);
             history.set(PriceHistory::Hidden);
         });
-    }
-
-    fn toggle_mod(self, index: usize) {
-        let mut signal = self.enabled_mod_indices;
-        let mut enabled = signal();
-        if !enabled.remove(&index) {
-            enabled.insert(index);
-        }
-        signal.set(enabled);
-        self.invalidate();
-    }
-
-    fn set_all_mods(self, enabled: bool) {
-        let parsed_item = self.parsed_item;
-        let mut enabled_mod_indices = self.enabled_mod_indices;
-        let Some(item) = parsed_item() else {
-            return;
-        };
-        enabled_mod_indices.set(if enabled {
-            (0..item.all_mods().len()).collect()
-        } else {
-            HashSet::new()
-        });
-        self.invalidate();
     }
 
     fn run_search(self, backend: &BackendHandle) {
@@ -159,7 +141,8 @@ impl PriceCheckState {
             return;
         };
         let league = league();
-        let mut indices: Vec<usize> = enabled_mod_indices().into_iter().collect();
+        let selection = enabled_mod_indices();
+        let mut indices: Vec<usize> = selection.enabled_indices.into_iter().collect();
         indices.sort_unstable();
         let base_stats = if filter_equipment_stats() {
             BaseStatFilters::from_rows(&base_stat_filters())
@@ -177,6 +160,7 @@ impl PriceCheckState {
         let payload = PriceCheckPayload {
             item: item.clone(),
             selected_mod_indices: Some(indices),
+            modifier_filters: selection.filters,
             base_stats,
             filter_by_base: filter_by_base(),
             smart_search: smart_search(),
@@ -235,7 +219,7 @@ pub fn PriceCheckTab(#[props(default)] backend: BackendHandle) -> Element {
         });
     }
     let parsed_item = use_signal(|| None::<ParsedItem>);
-    let enabled_mod_indices = use_signal(HashSet::new);
+    let mut enabled_mod_indices = use_signal(PriceModifiers::default);
     let base_stat_filters = use_signal(|| BaseStatFilter::hydrated(None));
     let price_summary = use_signal(|| None::<PriceSummary>);
     let is_loading = use_signal(|| false);
@@ -299,8 +283,6 @@ pub fn PriceCheckTab(#[props(default)] backend: BackendHandle) -> Element {
         signal.set(filters);
         state.invalidate();
     });
-    let on_toggle_mod = move |index: usize| state.toggle_mod(index);
-    let on_set_all_mods = move |enabled: bool| state.set_all_mods(enabled);
     let backend_search = backend.clone();
     let on_search = move |_| state.run_search(&backend_search);
 
@@ -317,19 +299,21 @@ pub fn PriceCheckTab(#[props(default)] backend: BackendHandle) -> Element {
 
     let has_item = item.is_some();
     let can_clear = has_item || error_message.is_some();
-    let can_search = match &item {
-        Some(item) => !requires_mod_selection(item) || !enabled_mod_indices().is_empty(),
-        None => false,
-    };
 
     let body: Element = match item {
         Some(item) => {
             let base_indices = relevant_base_stat_indices(Some(&item));
-            let show_mod_toggles = requires_mod_selection(&item) && !item.all_mods().is_empty();
+            let show_mod_toggles = (requires_mod_selection(&item)
+                || item.rarity == poe2holder_core::Rarity::Unique)
+                && item.identified
+                && !item.all_mods().is_empty();
             let mod_toggles = show_mod_toggles.then(|| ItemCardModToggles {
-                enabled_indices: enabled_mod_indices(),
-                on_toggle: EventHandler::new(on_toggle_mod),
-                on_set_all: EventHandler::new(on_set_all_mods),
+                item: std::rc::Rc::new(item.clone()),
+                selection: enabled_mod_indices(),
+                on_change: EventHandler::new(move |selection| {
+                    enabled_mod_indices.set(selection);
+                    state.invalidate();
+                }),
             });
             let show_equipment_filter = requires_mod_selection(&item) && !base_indices.is_empty();
             let stat_editor = (show_equipment_filter && (state.filter_equipment_stats)()).then(|| ItemCardStatEditor {
@@ -395,7 +379,7 @@ pub fn PriceCheckTab(#[props(default)] backend: BackendHandle) -> Element {
                         },
                     }
                 }
-                if item.rarity != poe2holder_core::Rarity::Waystone && item.rarity != poe2holder_core::Rarity::Magic {
+                if item.rarity != poe2holder_core::Rarity::Waystone && item.rarity != poe2holder_core::Rarity::Magic && !item.is_tablet() {
                     PoSwitch {
                         label: "Filter by base",
                         checked: (state.filter_by_base)(),
@@ -406,7 +390,7 @@ pub fn PriceCheckTab(#[props(default)] backend: BackendHandle) -> Element {
                         },
                     }
                 }
-                if requires_mod_selection(&item) {
+                if requires_mod_selection(&item) && item.rarity != poe2holder_core::Rarity::Waystone && !item.is_tablet() {
                     PoSwitch {
                         label: "Smart search",
                         checked: (state.smart_search)(),
@@ -420,7 +404,7 @@ pub fn PriceCheckTab(#[props(default)] backend: BackendHandle) -> Element {
                 PoButton {
                     kind: ButtonKind::Primary,
                     class: "price-check__search".to_string(),
-                    disabled: loading || !can_search,
+                    disabled: loading,
                     onclick: on_search,
                     if loading {
                         PoActivity {}

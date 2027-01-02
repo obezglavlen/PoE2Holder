@@ -5,6 +5,7 @@ pub mod controller;
 pub mod hotkey;
 pub mod item;
 pub mod mod_matcher;
+pub mod modifier_selection;
 pub mod pseudo;
 pub mod stat_templates;
 pub mod waystone;
@@ -16,6 +17,7 @@ pub use item::{
     ParsedItem, Rarity,
 };
 pub use mod_matcher::{MatchResult, ModMatch, ModMatcher, ModType, StatEntry};
+pub use modifier_selection::{ModifierFilters, PriceModifiers};
 pub use pseudo::{
     resistance_totals, PseudoConversion, PseudoConverter, ResistanceTotals, StatCondition,
     ValueRange,

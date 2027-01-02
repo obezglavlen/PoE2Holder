@@ -30,6 +30,7 @@ const COMMANDS: &[&str] = &[
     "clear_cache",
     "read_log",
     "clear_log",
+    "price_modifier_defaults",
     "price_check",
     "open_trade_url",
     "scout_currencies",

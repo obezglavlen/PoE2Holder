@@ -577,9 +577,19 @@ pub fn PriceSummaryView(
                     "Some listings failed to load. Select Search trade to try again."
                 }
             }
+            if !summary.unmatched.is_empty() {
+                div { class: "text-warning", role: "status",
+                    "No trade stat found for these modifiers"
+                    ul {
+                        for (index, modifier) in summary.unmatched.iter().enumerate() {
+                            li { key: "{index}", "{modifier.text}" }
+                        }
+                    }
+                }
+            }
             if !summary.omitted_trade_filters.is_empty() {
                 div { class: "text-warning", role: "status",
-                    "Trade API limit: these modifiers were omitted, so prices may differ:"
+                    "Trade limit reached. Prices may differ for these omitted filters."
                     ul {
                         for (index, name) in summary.omitted_trade_filters.iter().enumerate() {
                             li { key: "{index}", "{name}" }

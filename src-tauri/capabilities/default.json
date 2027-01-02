@@ -33,6 +33,7 @@
     "allow-clear-cache",
     "allow-read-log",
     "allow-clear-log",
+    "allow-price-modifier-defaults",
     "allow-price-check",
     "allow-open-trade-url",
     "allow-scout-currencies",

@@ -142,7 +142,11 @@ pub fn stat_filter_group(
             let stat = row.stat.as_ref()?;
             let min = parse_number(&row.min);
             let max = parse_number(&row.max);
-            let value = (min.is_some() || max.is_some()).then_some(StatRange { min, max });
+            let value = (min.is_some() || max.is_some()).then_some(StatRange {
+                min,
+                max,
+                option: None,
+            });
             Some(StatCondition {
                 id: stat.id.clone(),
                 value,
@@ -487,13 +491,15 @@ pub fn trade_search_config_from_query(
                 }
             }
             for condition in group.filters.iter().filter(|condition| !condition.disabled) {
+                let id = condition.value.as_ref().and_then(|v| v.option).map_or_else(
+                    || condition.id.clone(),
+                    |option| format!("{}|{option}", condition.id),
+                );
                 let stat = stats_entries
                     .iter()
-                    .find(|entry| entry.id == condition.id)
+                    .find(|entry| entry.id == id)
                     .cloned()
-                    .unwrap_or_else(|| {
-                        StatEntry::new(condition.id.clone(), condition.id.clone(), None)
-                    });
+                    .unwrap_or_else(|| StatEntry::new(id.clone(), id, None));
                 let mut row = new_stat_row();
                 row.stat = Some(stat);
                 row.min = condition
@@ -1241,6 +1247,30 @@ struct PickerRect {
     viewport_width: f64,
 }
 
+fn search_stats(stats: &[StatEntry], query: &str) -> Vec<StatEntry> {
+    let query = poe2holder_core::StatTemplates::normalize(query);
+    if query.is_empty() {
+        return stats.iter().take(50).cloned().collect();
+    }
+    let mut results = Vec::new();
+    for stat in stats {
+        let text = poe2holder_core::StatTemplates::normalize(&stat.text);
+        let group = stat.r#type.as_deref().unwrap_or_default();
+        if query
+            .split_whitespace()
+            .all(|term| text.contains(term) || group.contains(term))
+        {
+            results.push((text != query, !text.contains(&query), stat));
+        }
+    }
+    results.sort_by_key(|(different, partial, _)| (*different, *partial));
+    results
+        .into_iter()
+        .take(100)
+        .map(|(_, _, stat)| stat.clone())
+        .collect()
+}
+
 /// Searchable list of trade stats shown in the stat row's portal popover (`StatPickerView`).
 #[component]
 fn StatPickerView(
@@ -1291,17 +1321,7 @@ for (;;) {
         });
     });
 
-    let trimmed = query().trim().to_lowercase();
-    let list: Vec<StatEntry> = if trimmed.is_empty() {
-        stats.iter().take(50).cloned().collect()
-    } else {
-        stats
-            .iter()
-            .filter(|stat| stat.text.to_lowercase().contains(&trimmed))
-            .take(100)
-            .cloned()
-            .collect()
-    };
+    let list = search_stats(&stats, &query());
 
     let (left, top) = match rect() {
         Some(r) => {
@@ -1727,6 +1747,7 @@ mod tests {
                 r#mod: Mod {
                     text: "+80 to maximum Life".to_string(),
                     tier: Some(1),
+                    roll_range: None,
                     values: vec![80.0],
                 },
                 result: ModMatchResult {
@@ -1741,6 +1762,7 @@ mod tests {
                 r#mod: Mod {
                     text: "+25% to Fire Resistance".to_string(),
                     tier: None,
+                    roll_range: None,
                     values: vec![25.0],
                 },
                 result: ModMatchResult {
@@ -1799,6 +1821,26 @@ mod tests {
         let empty = FetchedItem::default();
         assert_eq!(trade_display_name(&empty), "Unknown");
         assert!(trade_mod_groups(&empty).is_empty());
+    }
+
+    #[test]
+    fn stat_picker_matches_copied_rolls_and_group_terms() {
+        let stats = vec![
+            stat(
+                "explicit.conditional",
+                "#% to Cold Resistance per Socket",
+                Some("explicit"),
+            ),
+            stat("implicit.cold", "#% to Cold Resistance", Some("implicit")),
+            stat("explicit.cold", "#% to Cold Resistance", Some("explicit")),
+        ];
+        assert_eq!(
+            search_stats(&stats, "+24% to Cold Resistance")[0].id,
+            "implicit.cold"
+        );
+        let result = search_stats(&stats, "explicit resistance cold");
+        assert_eq!(result.len(), 2);
+        assert_eq!(result[0].id, "explicit.conditional");
     }
 
     #[test]
@@ -2081,6 +2123,7 @@ mod tests {
                         StatCondition {
                             id: "explicit.stat_1".to_string(),
                             value: Some(StatRange {
+                                option: None,
                                 min: Some(10.0),
                                 max: Some(20.0),
                             }),

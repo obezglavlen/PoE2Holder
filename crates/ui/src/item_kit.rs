@@ -145,11 +145,27 @@ impl BaseStatFilter {
         Some(RangeFilter { min: lo, max: hi })
     }
 
-    /// Pre-fill ranges around current stats, allowing for potential 20% quality in trade.
-    pub fn hydrated(from: Option<&ParsedItem>) -> Vec<BaseStatFilter> {
+    pub fn for_price_check(item: &ParsedItem) -> Vec<Self> {
+        Self::stat_values(Some(item))
+            .into_iter()
+            .enumerate()
+            .map(|(index, value)| {
+                let min = value
+                    .filter(|v| *v > 0.0 && !matches!(index, 6 | 7 | 8))
+                    .map(|v| v.to_string())
+                    .unwrap_or_default();
+                Self {
+                    min,
+                    ..Default::default()
+                }
+            })
+            .collect()
+    }
+
+    fn stat_values(from: Option<&ParsedItem>) -> [Option<f64>; 11] {
         let derived = from.map(parsed_item_derived);
         let stat = |value: Option<i32>| value.map(|v| v as f64);
-        let values: [Option<f64>; 11] = [
+        [
             derived.as_ref().and_then(|i| i.dps),
             derived.as_ref().and_then(|i| i.physical_dps),
             derived.as_ref().and_then(|i| i.elemental_dps),
@@ -161,7 +177,12 @@ impl BaseStatFilter {
             stat(derived.as_ref().and_then(|i| i.ward)),
             stat(derived.as_ref().and_then(|i| i.block_chance)),
             stat(derived.as_ref().and_then(|i| i.spirit)),
-        ];
+        ]
+    }
+
+    /// Pre-fill ranges around current stats, allowing for potential 20% quality in trade.
+    pub fn hydrated(from: Option<&ParsedItem>) -> Vec<BaseStatFilter> {
+        let values = Self::stat_values(from);
         Self::LABELS
             .iter()
             .enumerate()

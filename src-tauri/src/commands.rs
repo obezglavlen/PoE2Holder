@@ -323,6 +323,17 @@ pub fn clear_log() {
 // MARK: - Pricing, trade, Scout, craft
 
 #[tauri::command(async)]
+pub fn price_modifier_defaults(
+    item: poe2holder_core::ParsedItem,
+    backend: State<'_, Backend>,
+) -> Result<poe2holder_core::PriceModifiers, String> {
+    backend
+        .estimator
+        .price_modifier_defaults(&item)
+        .map_err(|e| e.to_string())
+}
+
+#[tauri::command(async)]
 pub fn price_check(
     payload: PriceCheckPayload,
     backend: State<'_, Backend>,
@@ -333,13 +344,14 @@ pub fn price_check(
     let base_stats = convert::base_stat_filters(payload.base_stats);
     let summary = backend
         .estimator
-        .estimate_with_mods(
+        .estimate_with_filters(
             &payload.item,
             &payload.league,
             selected.as_ref(),
             &base_stats,
             payload.filter_by_base,
             payload.smart_search,
+            &payload.modifier_filters,
         )
         .map_err(|error| {
             log(&format!("Search failed: {error}"));

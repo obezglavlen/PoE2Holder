@@ -67,7 +67,8 @@ the UI never touches backend services directly.
 
 | Command | JS args | Returns | Notes |
 |---|---|---|---|
-| `price_check` | `{ payload }` | `Result<PriceSummary, string>` | `payload` = `PriceCheckPayload`. Runs `PriceEstimator::estimate_with_mods`. `selectedModIndices: null` (or omitted) means all mods. |
+| `price_modifier_defaults` | `{ item }` | Ranked `enabledIndices`, initial `filters` and numeric `rolls` in clipboard order, using cached trade stats. |
+| `price_check` | `{ payload }` | `Result<PriceSummary, string>` | `payload` = `PriceCheckPayload`. Runs `PriceEstimator::estimate_with_filters`. `selectedModIndices: null` (or omitted) means all mods. |
 | `open_trade_url` | `{ league, searchId? }` | `null` | Opens `https://pathofexile2.com/trade/search/poe2/{league}[/{searchId}]` via the backend. |
 | `scout_currencies` | `{ league }` | `Poe2ScoutCurrency[]` | League currency list (core fallback when the fetch fails). |
 | `scout_items` | `{ league }` | `Result<Poe2ScoutItem[], string>` | Scout tracked items; rejects when the fetch fails. |
@@ -198,6 +199,7 @@ older JSON with only `gamePath`/`logPath`/`prefixPath` still deserialises (`conf
 {
   "item": { /* ParsedItem */ },
   "selectedModIndices": [0, 1, 2],
+  "modifierFilters": { "minimums": { "0": 50, "1": null }, "totalAttributes": 60 },
   "baseStats": { "dps": { "min": 100, "max": 140 }, "ar": { "min": 500 } },
   "filterByBase": true,
   "smartSearch": true,
@@ -209,11 +211,16 @@ older JSON with only `gamePath`/`logPath`/`prefixPath` still deserialises (`conf
   "Currency" | "Gem" | "Waystone" | "unknown"`; mods are `{ text, tier?, values }`; properties
   `{ name, values: [[text, ...]], displayMode?, type? }`).
 - `selectedModIndices: number[] | null` — indices into `item.allMods()` (implicit, explicit,
-  crafted, fractured, enchant, rune order). `null`/omitted = all mods.
+  crafted, fractured, enchant, rune, desecrated, corrupted order). `null`/omitted = all mods.
+- `modifierFilters` is optional. `minimums` maps selected indices to numeric minimums or `null`
+  for presence only. Without an override, the copied roll is the minimum. Optional
+  `totalAttributes` and `totalElementalResistance` replace the corresponding component rolls.
 - `baseStats: BaseStatFilters` — `{ dps?, pdps?, edps?, ar?, ev?, es?, crit?, aps?, ward?,
   block?, spirit? }`, each a `{ min?: number, max?: number }` range; omitted = unset.
 - `filterByBase: boolean` — include the base item type in the trade query; omitted defaults to true. Waystones use their category and tier instead.
-- `smartSearch: boolean` — choose the mod group for price checks: AND for up to 3 enabled mods; COUNT requiring all but 1 for 4–5, all but 2 for 6–7, and all but 3 for 8 or more. When false, use AND. Omitted defaults to true.
+- `smartSearch: boolean` — manual equipment selections use AND for up to 3 enabled mods
+  and COUNT for larger selections. Automatic selections, unique rolls, tablets and Waystones
+  use AND. Omitted defaults to true.
 - `league: string`
 
 ### `PriceSummary` (returned by `price_check`)
@@ -246,13 +253,14 @@ older JSON with only `gamePath`/`logPath`/`prefixPath` still deserialises (`conf
 
 - `queryMode`: `"exact" | "similar" | "relaxed"`.
 - `failedFetchBatches` counts failed listing requests in a partial estimate. Partial estimates bypass the cache.
-- `omittedTradeFilters` lists modifiers removed after the Trade API rejects a query as too complex. Prices may not match those modifiers.
+- `omittedTradeFilters` lists filters removed to fit the trade site's query limit.
+- `tradeQuery` optionally contains the successful `TradeTabQuery` used to create a live search.
 - `currencyLabel`: human-readable label for `currency` (`"Divine"`, `"Chaos"`, ...).
 - `PricedResult`: `{ id: string, listing: FetchedListing, chaosValue: number | null,
   whisper: string | null }`.
 - `ModMatch`: `{ mod: Mod, result: { statId: string, confidence: number, text: string },
-  type: "explicit" | "implicit" | "crafted" | "fractured" | "enchant" | "rune" }`.
-- `Mod`: `{ text: string, tier: number | null, values: number[] }`.
+  type: "explicit" | "implicit" | "crafted" | "fractured" | "enchant" | "rune" | "desecrated" }`.
+- `Mod` includes `text`, `tier`, `values`, and an optional `rollRange` pair `[min, max]` from advanced clipboard text.
 
 ### `FetchedListing`
 

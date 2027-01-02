@@ -398,6 +398,7 @@ pub fn make_item_trade_config(
         });
         explicit.push(StatCondition {
             id: mod_match.result.stat_id.clone(),
+            option: None,
             value,
             disabled: false,
         });
@@ -1384,9 +1385,11 @@ mod tests {
         stat_text: Option<&str>,
     ) -> ModMatch {
         ModMatch {
+            index: 0,
             r#mod: Mod {
                 text: text.to_string(),
                 tier: None,
+                roll_range: None,
                 values: values.to_vec(),
             },
             result: MatchResult {
@@ -2582,6 +2585,7 @@ mod tests {
         ring.implicit_mods.push(poe2holder_core::Mod {
             text: "+24% to Lightning Resistance".into(),
             tier: None,
+            roll_range: None,
             values: vec![24.0],
         });
         let matched = [mod_match(
@@ -2622,6 +2626,7 @@ mod tests {
         ring.explicit_mods.push(poe2holder_core::Mod {
             text: "+30% to Cold Resistance".into(),
             tier: None,
+            roll_range: None,
             values: vec![30.0],
         });
         let stats = [stat(
@@ -3419,16 +3424,19 @@ mod tests {
         parsed.implicit_mods = vec![Mod {
             text: "Implicit mod".into(),
             tier: Some(1),
+            roll_range: None,
             values: vec![5.0],
         }];
         parsed.explicit_mods = vec![Mod {
             text: "+50 to maximum Life".into(),
             tier: Some(2),
+            roll_range: None,
             values: vec![50.0, 10.5],
         }];
         parsed.corrupted_mods = vec![Mod {
             text: "Corrupted mod".into(),
             tier: None,
+            roll_range: None,
             values: Vec::new(),
         }];
         parsed.waystone_tier = Some(15);

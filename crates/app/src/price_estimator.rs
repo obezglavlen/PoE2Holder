@@ -10,8 +10,8 @@ use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 use poe2holder_core::{
-    Mod, ModMatcher, ModMatch, ParsedItem, PseudoConversion, PseudoConverter, Rarity,
-    StatCondition, ValueRange,
+    Mod, ModMatch, ModMatcher, ModifierFilters, ParsedItem, PseudoConversion, PseudoConverter,
+    Rarity, StatCondition, ValueRange,
 };
 use uuid::Uuid;
 
@@ -79,6 +79,7 @@ pub struct PriceSummary {
     pub is_cached: bool,
     pub failed_fetch_batches: usize,
     pub omitted_trade_filters: Vec<String>,
+    pub trade_query: Option<TradeQuery>,
 }
 
 impl PriceSummary {
@@ -152,6 +153,7 @@ impl PriceSummary {
             is_cached: false,
             failed_fetch_batches: self.failed_fetch_batches,
             omitted_trade_filters: self.omitted_trade_filters.clone(),
+            trade_query: self.trade_query.clone(),
         }
     }
 }
@@ -294,7 +296,7 @@ pub struct PriceEstimator {
     market_cache: Mutex<HashMap<String, MarketCacheEntry>>,
 }
 
-const MAX_SEARCH_RESULTS: usize = 20;
+const MAX_SEARCH_RESULTS: usize = 40;
 const MIN_RESULTS_FOR_SUMMARY: i64 = 3;
 const MAX_FETCH_BATCH_SIZE: usize = 10;
 const MAX_MARKET_CACHE_ENTRIES: usize = 200;
@@ -308,6 +310,7 @@ struct ModSearchPlan {
     active_count: usize,
     stat_group: StatFilterGroup,
     category: Option<String>,
+    name: Option<String>,
     search_type: Option<String>,
     type_filters: TradeFilters,
 }
@@ -317,9 +320,9 @@ impl ModSearchPlan {
         TradeQuery {
             query: QueryBody {
                 status: Some(TradeQuery::empty_status()),
-                name: None,
+                name: self.name.clone(),
                 r#type: self.search_type.clone(),
-                stats: Some(vec![self.stat_group.clone()]),
+                stats: (!self.stat_group.filters.is_empty()).then(|| vec![self.stat_group.clone()]),
                 filters: Some(self.type_filters.clone()),
             },
             sort: TradeQuery::default_sort(),
@@ -342,7 +345,7 @@ impl ModSearchPlan {
         TradeQuery {
             query: QueryBody {
                 status: Some(TradeQuery::empty_status()),
-                name: None,
+                name: self.name.clone(),
                 r#type: self.search_type.clone(),
                 stats: Some(vec![relaxed_group]),
                 filters: Some(self.type_filters.clone()),
@@ -351,8 +354,119 @@ impl ModSearchPlan {
         }
     }
 
+    fn filter_label(&self, id: &str) -> String {
+        self.matched
+            .iter()
+            .find(|m| m.result.stat_id == id)
+            .map(|m| m.r#mod.text.clone())
+            .unwrap_or_else(|| match id {
+                "pseudo.pseudo_total_attributes" => "Total Attributes".into(),
+                "pseudo.pseudo_total_elemental_resistance" => "Total Elemental Resistance".into(),
+                _ => id.to_owned(),
+            })
+    }
+
+    /// Trade2 charges 5 points per filter, plus group and identity costs.
+    /// Keep the strongest rolls and one equipment total before weaker restrictions.
+    fn fit_trade_limit(&mut self) -> Vec<String> {
+        let mut omitted = Vec::new();
+        if self.and_query().complexity() <= 50 {
+            return omitted;
+        }
+        if let Some(types) = &mut self.type_filters.type_filters {
+            if self.search_type.is_some()
+                || self
+                    .type_filters
+                    .map_filters
+                    .as_ref()
+                    .is_some_and(|m| m.filters.map_tier.is_some())
+            {
+                types.filters.category = None;
+            }
+            if self.name.is_some() {
+                types.filters.rarity = None;
+            }
+            if types.filters.ilvl.take().is_some() {
+                omitted.push("Item level".into());
+            }
+            if types.filters.category.is_none() && types.filters.rarity.is_none() {
+                self.type_filters.type_filters = None;
+            }
+        }
+        if self.and_query().complexity() > 50 {
+            if let Some(equipment) = &mut self.type_filters.equipment_filters {
+                let stats = &mut equipment.filters;
+                let mut totals = [
+                    ("DPS", &mut stats.dps),
+                    ("pDPS", &mut stats.pdps),
+                    ("eDPS", &mut stats.edps),
+                    ("Armour", &mut stats.ar),
+                    ("Evasion", &mut stats.ev),
+                    ("Energy Shield", &mut stats.es),
+                    ("Block", &mut stats.block),
+                    ("Spirit", &mut stats.spirit),
+                    ("Ward", &mut stats.ward),
+                    ("Crit", &mut stats.crit),
+                    ("APS", &mut stats.aps),
+                ];
+                totals.sort_by(|a, b| {
+                    let min = |range: &Option<RangeFilter>| {
+                        range.as_ref().and_then(|r| r.min).unwrap_or(0.0)
+                    };
+                    min(b.1).total_cmp(&min(a.1))
+                });
+                for (label, range) in totals.into_iter().skip(1) {
+                    if range.take().is_some() {
+                        omitted.push(label.into());
+                    }
+                }
+            }
+        }
+        if self.and_query().complexity() > 50 {
+            if let Some(types) = &mut self.type_filters.type_filters {
+                if self.search_type.is_some()
+                    && types
+                        .filters
+                        .rarity
+                        .as_ref()
+                        .and_then(|r| r.option.as_deref())
+                        == Some("rare")
+                {
+                    types.filters.rarity = None;
+                    if types.filters.category.is_none() {
+                        self.type_filters.type_filters = None;
+                    }
+                }
+            }
+        }
+        while self.and_query().complexity() > 50 && self.stat_group.filters.len() > 1 {
+            let removed = self.stat_group.filters.pop().unwrap();
+            omitted.push(self.filter_label(&removed.id));
+        }
+        if self.and_query().complexity() > 50 && self.type_filters.misc_filters.take().is_some() {
+            omitted.push("Corrupted".into());
+        }
+        if self.and_query().complexity() > 50 {
+            if let Some(equipment) = self.type_filters.equipment_filters.take() {
+                let fields = serde_json::to_value(equipment.filters).unwrap();
+                if let Some(fields) = fields.as_object() {
+                    omitted.extend(fields.keys().cloned());
+                }
+            }
+        }
+        self.active_count = self.stat_group.filters.len();
+        self.all_stat_filters = self.stat_group.filters.clone();
+        omitted
+    }
+
     fn price_query(&self, smart_search: bool) -> (TradeQuery, QueryMode) {
-        let reduction = match (smart_search, self.active_count) {
+        let reduction = match (
+            smart_search
+                && self.name.is_none()
+                && self.type_filters.map_filters.is_none()
+                && self.category.as_deref() != Some("map.tablet"),
+            self.active_count,
+        ) {
             (true, 4..=5) => 1,
             (true, 6..=7) => 2,
             (true, 8..) => 3,
@@ -385,13 +499,51 @@ impl PriceEstimator {
         }
     }
 
-    /// Price check a parsed item against the given league using every mod.
+    /// Price check using the item's ranked default selection.
     pub fn estimate(&self, item: &ParsedItem, league: &str) -> Result<PriceSummary, PriceError> {
-        self.estimate_with_mods(item, league, None, &BaseStatFilters::default(), true, true)
+        let defaults = self.price_modifier_defaults(item)?;
+        let (selected, filters) = (defaults.enabled_indices, defaults.filters);
+        self.estimate_with_filters(
+            item,
+            league,
+            Some(&selected),
+            &BaseStatFilters::default(),
+            true,
+            true,
+            &filters,
+        )
+    }
+
+    pub fn price_modifier_defaults(
+        &self,
+        item: &ParsedItem,
+    ) -> Result<poe2holder_core::PriceModifiers, PriceError> {
+        if !item.identified
+            || !matches!(
+                item.rarity,
+                Rarity::Rare | Rarity::Magic | Rarity::Unique | Rarity::Waystone
+            )
+            || item.all_mods().is_empty()
+        {
+            return Ok(poe2holder_core::PriceModifiers::from_item(item));
+        }
+        self.ensure_stats()?;
+        Ok(self.mod_matcher.price_modifiers(item))
+    }
+
+    fn ensure_stats(&self) -> Result<(), PriceError> {
+        if !self.mod_matcher.is_loaded() {
+            let stats = self
+                .trade_client
+                .get_stats()
+                .map_err(PriceError::SearchFailed)?;
+            self.mod_matcher.load_stats(&stats);
+        }
+        Ok(())
     }
 
     /// Price check using only the mods at `selected_mod_indices` (indices into `item.all_mods()`).
-    /// Pass `None` to use every mod. Exact-match items (uniques, currency, gems) ignore the selection.
+    /// Pass `None` to use every mod. Currency and gems ignore the selection.
     /// `base_stats` adds user-supplied DPS/armour/evasion/ES ranges for mod-based searches.
     pub fn estimate_with_mods(
         &self,
@@ -402,13 +554,46 @@ impl PriceEstimator {
         filter_by_base: bool,
         smart_search: bool,
     ) -> Result<PriceSummary, PriceError> {
+        self.estimate_with_filters(
+            item,
+            league,
+            selected_mod_indices,
+            base_stats,
+            filter_by_base,
+            smart_search,
+            &ModifierFilters::default(),
+        )
+    }
+
+    pub fn estimate_with_filters(
+        &self,
+        item: &ParsedItem,
+        league: &str,
+        selected_mod_indices: Option<&HashSet<usize>>,
+        base_stats: &BaseStatFilters,
+        filter_by_base: bool,
+        smart_search: bool,
+        modifiers: &ModifierFilters,
+    ) -> Result<PriceSummary, PriceError> {
         match item.rarity {
-            Rarity::Currency | Rarity::Gem | Rarity::Unique | Rarity::Normal => {
+            Rarity::Unique
+                if !item.identified || selected_mod_indices.is_some_and(HashSet::is_empty) =>
+            {
                 self.estimate_exact(item, league, filter_by_base)
             }
-            Rarity::Rare | Rarity::Waystone | Rarity::Magic => {
-                self.estimate_mod_search(item, league, selected_mod_indices, base_stats, filter_by_base, smart_search)
+            Rarity::Currency | Rarity::Gem | Rarity::Normal => {
+                self.estimate_exact(item, league, filter_by_base)
             }
+            Rarity::Rare | Rarity::Waystone | Rarity::Magic | Rarity::Unique => self
+                .estimate_mod_search(
+                    item,
+                    league,
+                    selected_mod_indices,
+                    base_stats,
+                    filter_by_base,
+                    smart_search,
+                    modifiers,
+                ),
             _ => Err(PriceError::NotEnoughMods),
         }
     }
@@ -422,7 +607,7 @@ impl PriceEstimator {
         let mut filters: Option<TradeFilters> = None;
 
         if item.rarity == Rarity::Unique {
-            name = Some(item.name.clone());
+            name = (item.identified && item.name != item.base_type).then(|| item.name.clone());
             filters = Some(TradeFilters {
                 type_filters: Some(TypeFilters {
                     filters: TypeFilterValues {
@@ -468,6 +653,17 @@ impl PriceEstimator {
             });
         }
 
+        if item.rarity == Rarity::Unique && (!item.identified || item.corrupted) {
+            filters
+                .get_or_insert_with(TradeFilters::default)
+                .misc_filters = Some(MiscFilters {
+                filters: MiscFilterValues {
+                    identified: (!item.identified).then(|| option_filter("false")),
+                    corrupted: item.corrupted.then(|| option_filter("true")),
+                    ..Default::default()
+                },
+            });
+        }
         TradeQuery {
             query: QueryBody {
                 status: Some(TradeQuery::empty_status()),
@@ -490,14 +686,16 @@ impl PriceEstimator {
         let mut query = Self::exact_query(item);
         Self::apply_base_filter(&mut query.query.r#type, item, filter_by_base);
         let results = self.search_and_fetch(&query, league)?;
-        Ok(Self::build_summary(
+        let mut summary = Self::build_summary(
             results,
             QueryMode::Exact,
             league,
             item,
             Vec::new(),
             Vec::new(),
-        ))
+        );
+        summary.trade_query = Some(query);
+        Ok(summary)
     }
 
     // MARK: - Mod-based search (rares, waystones, magic)
@@ -508,24 +706,25 @@ impl PriceEstimator {
         selected_mod_indices: Option<&HashSet<usize>>,
         base_stats: &BaseStatFilters,
     ) -> Result<ModSearchPlan, PriceError> {
-        // The startup preload may still be running or may have failed; load stats on demand.
-        if !self.mod_matcher.is_loaded() {
-            log("Trade stats not loaded yet; fetching before matching");
-            match self.trade_client.get_stats() {
-                Ok(stats) => {
-                    self.mod_matcher.load_stats(&stats);
-                    log(&format!("Trade stats loaded: {} entries", stats.len()));
-                }
-                Err(error) => {
-                    log(&format!("Trade stats load failed: {error}"));
-                    return Err(PriceError::SearchFailed(TradeError::NetworkError(format!(
-                        "Could not load trade stats: {error}"
-                    ))));
-                }
-            }
+        self.build_price_plan(item, selected_mod_indices, base_stats, None)
+    }
+
+    fn build_price_plan(
+        &self,
+        item: &ParsedItem,
+        selected_mod_indices: Option<&HashSet<usize>>,
+        base_stats: &BaseStatFilters,
+        price_filters: Option<&ModifierFilters>,
+    ) -> Result<ModSearchPlan, PriceError> {
+        let needs_pseudo = price_filters.is_some_and(|f| {
+            f.total_attributes.is_some() || f.total_elemental_resistance.is_some()
+        });
+        if needs_pseudo || !selected_mod_indices.is_some_and(HashSet::is_empty) {
+            self.ensure_stats()?;
         }
 
-        let (matched, unmatched) = self.mod_matcher.match_all(item, selected_mod_indices);
+        let available = self.mod_matcher.stat_ids();
+        let (mut matched, unmatched) = self.mod_matcher.match_all(item, selected_mod_indices);
         let selection_label = match selected_mod_indices {
             Some(indices) => {
                 let mut sorted: Vec<usize> = indices.iter().copied().collect();
@@ -541,41 +740,67 @@ impl PriceEstimator {
             unmatched.len()
         ));
 
-        if matched.is_empty() {
-            return Err(PriceError::NotEnoughMods);
-        }
-
-        let available = self.mod_matcher.stat_ids();
-        let conversion = PseudoConverter::convert_for_item(&matched, Some(&available), item);
-
-        // Build explicit AND filters for matched mods not folded into pseudo totals
-        let explicit_stat_filters: Vec<StatCondition> = matched
-            .iter()
-            .enumerate()
-            .filter(|(index, _)| !conversion.consumed_indices.contains(index))
-            .map(|(_, mod_match)| {
-                let value_range = PriceMath::padded_range(&mod_match.r#mod.values).map(|(min, max)| {
-                    ValueRange {
-                        min: Some(min),
-                        max: Some(max),
-                    }
-                });
-                StatCondition {
-                    id: mod_match.result.stat_id.clone(),
-                    value: value_range,
-                    disabled: mod_match.result.confidence < 0.5,
+        let mut conversion = PseudoConversion {
+            pseudo_filters: Vec::new(),
+            consumed_indices: HashSet::new(),
+            pseudo_ids: Vec::new(),
+        };
+        let mut all_stat_filters = if let Some(filters) = price_filters {
+            let weights = item.modifier_weights();
+            matched.sort_by_key(|m| {
+                std::cmp::Reverse((filters.minimums.contains_key(&m.index), weights[m.index]))
+            });
+            price_conditions(item, &matched, filters, &available)
+        } else {
+            // Item-based live searches retain their stored pseudo range semantics.
+            conversion = PseudoConverter::convert_for_item(&matched, Some(&available), item);
+            let mut conditions = conversion.pseudo_filters.clone();
+            for (index, modifier) in matched.iter().enumerate() {
+                if conversion.consumed_indices.contains(&index) {
+                    continue;
                 }
-            })
-            .collect();
-        let mut all_stat_filters = conversion.pseudo_filters.clone();
-        all_stat_filters.extend(explicit_stat_filters);
-        let active_count = all_stat_filters.iter().filter(|f| !f.disabled).count();
-        let enabled_filters: Vec<StatCondition> = all_stat_filters
+                conditions.push(StatCondition {
+                    id: modifier.result.stat_id.clone(),
+                    value: PriceMath::padded_range(&modifier.rolls()).map(|(min, max)| {
+                        ValueRange {
+                            min: Some(min),
+                            max: Some(max),
+                        }
+                    }),
+                    option: None,
+                    disabled: modifier.result.confidence < 0.5,
+                });
+            }
+            conditions
+        };
+        if item.is_tablet() {
+            if let Some(uses) = tablet_uses(item) {
+                all_stat_filters.insert(
+                    0,
+                    StatCondition {
+                        id: "pseudo.pseudo_number_of_uses_remaining".to_string(),
+                        value: Some(ValueRange {
+                            min: Some(uses),
+                            max: Some(uses),
+                        }),
+                        option: None,
+                        disabled: false,
+                    },
+                );
+            }
+        }
+        let enabled_filters: Vec<_> = all_stat_filters
             .iter()
             .filter(|f| !f.disabled)
             .cloned()
             .collect();
-        if enabled_filters.is_empty() {
+        let active_count = enabled_filters.len();
+        if active_count == 0
+            && (price_filters.is_none()
+                || (!unmatched.is_empty()
+                    && base_stats.is_empty()
+                    && item.rarity != Rarity::Unique))
+        {
             return Err(PriceError::NotEnoughMods);
         }
 
@@ -585,25 +810,27 @@ impl PriceEstimator {
             value: None,
         };
 
-        let category = Self::category_for_item_class(item.item_class.as_deref());
+        let category = Self::category_for_item_class(item.item_class.as_deref())
+            .or_else(|| (item.rarity == Rarity::Waystone).then(|| "map.waystone".into()));
+        let name = (item.rarity == Rarity::Unique && item.name != item.base_type)
+            .then(|| item.name.clone());
         let equipment_filters = Self::equipment_filters(base_stats);
         // Waystones rely on the map.waystone category plus map_tier; the API rejects item type strings.
         // Magic names don't match the type line, so rely on category + rarity (base type when the class has no category).
-        let search_type: Option<String>;
+        let mut search_type: Option<String>;
         let search_rarity: Option<OptionFilter>;
         let map_filters: Option<MapFilters>;
         match item.rarity {
+            Rarity::Unique => {
+                search_type = Some(item.base_type.clone());
+                search_rarity = Some(option_filter("unique"));
+                map_filters = None;
+            }
             Rarity::Waystone => {
                 search_type = None; // category "map.waystone" is already set, type isn't needed
                 search_rarity = None;
-                map_filters = item.waystone_tier.map(|tier| MapFilters {
-                    filters: MapFilterValues {
-                        map_tier: Some(RangeFilter {
-                            min: Some(tier as f64),
-                            max: Some(tier as f64),
-                        }),
-                        ..Default::default()
-                    },
+                map_filters = Some(MapFilters {
+                    filters: waystone_filters(item, price_filters.is_some()),
                 });
             }
             Rarity::Magic => {
@@ -621,6 +848,9 @@ impl PriceEstimator {
                 map_filters = None;
             }
         }
+        if item.is_tablet() {
+            search_type = tablet_type(item);
+        }
         let type_filters = TradeFilters {
             type_filters: Some(TypeFilters {
                 filters: TypeFilterValues {
@@ -628,15 +858,32 @@ impl PriceEstimator {
                         .clone()
                         .map(|category| option_filter(&category)),
                     rarity: search_rarity,
-                    ilvl: item.item_level.map(|ilvl| RangeFilter {
-                        min: Some((ilvl - 5).max(0) as f64),
-                        max: Some((ilvl + 5) as f64),
-                    }),
+                    ilvl: item
+                        .item_level
+                        .filter(|_| {
+                            price_filters.is_none()
+                                || (item.rarity == Rarity::Magic && !item.is_tablet())
+                                || !item.fractured_mods.is_empty()
+                        })
+                        .map(|ilvl| RangeFilter {
+                            min: Some(if price_filters.is_some() {
+                                ilvl
+                            } else {
+                                (ilvl - 5).max(0)
+                            } as f64),
+                            max: price_filters.is_none().then_some((ilvl + 5) as f64),
+                        }),
                     quality: None,
                 },
             }),
             equipment_filters,
             map_filters,
+            misc_filters: item.corrupted.then(|| MiscFilters {
+                filters: MiscFilterValues {
+                    corrupted: Some(option_filter("true")),
+                    ..Default::default()
+                },
+            }),
             ..Default::default()
         };
         Ok(ModSearchPlan {
@@ -647,6 +894,7 @@ impl PriceEstimator {
             active_count,
             stat_group,
             category,
+            name,
             search_type,
             type_filters,
         })
@@ -654,7 +902,10 @@ impl PriceEstimator {
 
     fn apply_base_filter(search_type: &mut Option<String>, item: &ParsedItem, enabled: bool) {
         // Magic items expose their affixed display name, not a reliable base type.
-        if enabled && item.rarity == Rarity::Magic {
+        if item.is_tablet()
+            || enabled && item.rarity == Rarity::Magic
+            || !item.identified && item.rarity == Rarity::Unique
+        {
             return;
         }
         *search_type = if enabled && item.rarity != Rarity::Waystone {
@@ -672,8 +923,10 @@ impl PriceEstimator {
         base_stats: &BaseStatFilters,
         filter_by_base: bool,
         smart_search: bool,
+        modifiers: &ModifierFilters,
     ) -> Result<PriceSummary, PriceError> {
-        let mut plan = self.build_mod_search_plan(item, selected_mod_indices, base_stats)?;
+        let mut plan =
+            self.build_price_plan(item, selected_mod_indices, base_stats, Some(modifiers))?;
         Self::apply_base_filter(&mut plan.search_type, item, filter_by_base);
         log(&format!(
             "Mod search: {} league={league} type={} rarity={} category={} filters={:?} pseudo={:?}",
@@ -689,9 +942,17 @@ impl PriceEstimator {
             plan.conversion.pseudo_ids
         ));
 
-        let (results, mode, omitted) = Self::search_price_plan(&plan, smart_search, |query| {
-            self.search_and_fetch(query, league)
-        })?;
+        let mut omitted = plan.fit_trade_limit();
+        let mut sent = None;
+        let automatic = smart_search
+            && plan.active_count > 3
+            && selected_mod_indices
+                .is_some_and(|set| self.mod_matcher.price_modifiers(item).enabled_indices == *set);
+        let (results, mode, retry_omitted) =
+            Self::search_price_plan(&plan, smart_search && !automatic, |query| {
+                sent = Some(query.clone());
+                self.search_and_fetch(query, league)
+            })?;
 
         let mut summary = Self::build_summary(
             results,
@@ -701,7 +962,9 @@ impl PriceEstimator {
             plan.matched,
             plan.unmatched,
         );
+        omitted.extend(retry_omitted);
         summary.omitted_trade_filters = omitted;
+        summary.trade_query = sent;
         Ok(summary)
     }
 
@@ -793,7 +1056,13 @@ impl PriceEstimator {
             "daggers" => "weapon.dagger",
             "maps" => "map.waystone",
             "waystones" => "map.waystone",
-            "tablets" => "map.tablet",
+            "tablets" | "precursor tablets" => "map.tablet",
+            "bucklers" => "armour.buckler",
+            "talismans" => "weapon.talisman",
+            "life flasks" => "flask.life",
+            "mana flasks" => "flask.mana",
+            "charms" => "flask.charm",
+            "jewels" => "jewel",
             _ => return None,
         };
         Some(category.to_string())
@@ -804,7 +1073,7 @@ impl PriceEstimator {
     fn search_price_plan<T>(
         plan: &ModSearchPlan,
         smart_search: bool,
-        search: impl Fn(&TradeQuery) -> Result<T, PriceError>,
+        mut search: impl FnMut(&TradeQuery) -> Result<T, PriceError>,
     ) -> Result<(T, QueryMode, Vec<String>), PriceError> {
         let (query, mode) = plan.price_query(smart_search);
         let mut result = search(&query);
@@ -819,20 +1088,20 @@ impl PriceEstimator {
             result = search(&simpler);
         }
         while Self::is_complexity_error(&result) {
-            let filters = &mut simpler.query.stats.as_mut().unwrap()[0].filters;
+            let Some(group) = simpler
+                .query
+                .stats
+                .as_mut()
+                .and_then(|groups| groups.first_mut())
+            else {
+                break;
+            };
+            let filters = &mut group.filters;
             if filters.len() <= 1 {
                 break;
             }
             let removed = filters.pop().unwrap();
-            let label = plan.matched.iter()
-                .find(|matched| {
-                    let range = PriceMath::padded_range(&matched.r#mod.values)
-                        .map(|(min, max)| ValueRange { min: Some(min), max: Some(max) });
-                    matched.result.stat_id == removed.id && range == removed.value
-                })
-                .map(|matched| matched.r#mod.text.clone())
-                .unwrap_or(removed.id);
-            omitted.push(label);
+            omitted.push(plan.filter_label(&removed.id));
             log(&format!("Trade query too complex; retrying with {} fewer filters", omitted.len()));
             result = search(&simpler);
         }
@@ -1079,6 +1348,7 @@ impl PriceEstimator {
             is_cached: results.is_cached,
             failed_fetch_batches: results.failed_fetch_batches,
             omitted_trade_filters: Vec::new(),
+            trade_query: None,
         }
     }
 
@@ -1141,6 +1411,168 @@ impl PriceEstimator {
     }
 }
 
+fn waystone_filters(item: &ParsedItem, rewards: bool) -> MapFilterValues {
+    let minimum = |value: Option<i32>| {
+        value.filter(|n| rewards && *n > 0).map(|n| RangeFilter {
+            min: Some(n as f64),
+            max: None,
+        })
+    };
+    MapFilterValues {
+        map_tier: item.waystone_tier.map(|tier| RangeFilter {
+            min: Some(tier as f64),
+            max: Some(tier as f64),
+        }),
+        map_packsize: minimum(item.waystone_pack_size),
+        map_iir: minimum(item.waystone_rarity),
+        map_bonus: minimum(item.waystone_drop_chance),
+        map_magic_monsters: minimum(item.waystone_monster_effectiveness),
+        map_rare_monsters: minimum(item.waystone_monster_rarity),
+        map_revives: None,
+    }
+}
+
+fn tablet_type(item: &ParsedItem) -> Option<String> {
+    let base = item.base_type.replace("Precursor Tablet", "Tablet");
+    [
+        "Abyss",
+        "Breach",
+        "Delirium",
+        "Expedition",
+        "Irradiated",
+        "Overseer",
+        "Ritual",
+        "Temple",
+    ]
+    .into_iter()
+    .map(|name| format!("{name} Tablet"))
+    .find(|name| base.contains(name))
+    .or_else(|| (item.rarity != Rarity::Magic).then_some(base))
+}
+
+fn tablet_uses(item: &ParsedItem) -> Option<f64> {
+    let uses = item
+        .properties
+        .iter()
+        .find(|p| p.name.to_ascii_lowercase().contains("uses"));
+    if let Some(property) = uses {
+        return property
+            .values
+            .first()?
+            .first()?
+            .split_whitespace()
+            .next()?
+            .parse()
+            .ok();
+    }
+    item.all_mods()
+        .iter()
+        .find(|m| {
+            let text = m.text.to_ascii_lowercase();
+            text.contains("uses remaining") || text.contains("uses left")
+        })?
+        .values
+        .first()
+        .copied()
+}
+
+fn price_conditions(
+    item: &ParsedItem,
+    matched: &[ModMatch],
+    filters: &ModifierFilters,
+    available: &HashSet<String>,
+) -> Vec<StatCondition> {
+    let mut conditions = Vec::new();
+    let mut replaced = HashSet::new();
+    let (attributes, elemental) = item.combined_stats();
+    for (id, total, min) in [
+        (
+            "pseudo.pseudo_total_attributes",
+            attributes,
+            filters.total_attributes,
+        ),
+        (
+            "pseudo.pseudo_total_elemental_resistance",
+            elemental,
+            filters.total_elemental_resistance,
+        ),
+    ] {
+        if let (Some(total), Some(min)) = (total, min) {
+            if available.contains(id) {
+                replaced.extend(total.indices);
+                conditions.push(StatCondition {
+                    id: id.into(),
+                    value: Some(ValueRange {
+                        min: Some(min),
+                        max: None,
+                    }),
+                    option: None,
+                    disabled: false,
+                });
+            }
+        }
+    }
+    for m in matched {
+        if replaced.contains(&m.index)
+            || (item.is_tablet() && m.r#mod.text.to_ascii_lowercase().contains("uses remaining"))
+        {
+            continue;
+        }
+        let mut id = m.result.stat_id.clone();
+        let mut option = None;
+        let unique_jewel = item.rarity == Rarity::Unique && item.is_jewel();
+        let mut minimum = filters
+            .minimums
+            .get(&m.index)
+            .copied()
+            .unwrap_or_else(|| m.trade_value());
+        if !unique_jewel {
+            if let Some((base, suffix)) = id.rsplit_once('|') {
+                if let Ok(value) = suffix.parse() {
+                    option = Some(value);
+                    id = base.to_owned();
+                    minimum = None;
+                }
+            }
+        }
+        let exact = item.rarity == Rarity::Unique
+            && (poe2holder_core::modifier_selection::direction_sensitive(&m.r#mod)
+                || (unique_jewel && id.contains('|')));
+        let inverted = m
+            .r#mod
+            .text
+            .to_ascii_lowercase()
+            .ends_with("reduced tribute")
+            && m.result
+                .text
+                .to_ascii_lowercase()
+                .ends_with("increased tribute");
+        let added = m.r#mod.text.starts_with("Adds ") && m.r#mod.text.contains("Damage");
+        if added {
+            if let Some(previous) = conditions.iter_mut().find(|c| c.id == id) {
+                if let (Some(value), Some(min)) = (&mut previous.value, minimum) {
+                    value.min = Some(value.min.unwrap_or(0.0) + min);
+                }
+                continue;
+            }
+        }
+        conditions.push(StatCondition {
+            id,
+            option,
+            value: minimum.map(|min| ValueRange {
+                min: (!inverted).then_some(min),
+                max: if inverted {
+                    Some(-min)
+                } else {
+                    exact.then_some(min)
+                },
+            }),
+            disabled: false,
+        });
+    }
+    conditions
+}
+
 fn option_filter(option: &str) -> OptionFilter {
     OptionFilter {
         option: Some(option.to_string()),
@@ -1186,6 +1618,7 @@ mod tests {
         item.explicit_mods = vec![Mod {
             text: "+45 to maximum Life".to_string(),
             tier: None,
+            roll_range: None,
             values: vec![45.0],
         }];
         item
@@ -1238,6 +1671,7 @@ mod tests {
             is_cached: false,
             failed_fetch_batches: 0,
             omitted_trade_filters: Vec::new(),
+            trade_query: None,
         }
     }
 
@@ -1728,7 +2162,136 @@ mod tests {
     }
 
     #[test]
-    fn explicit_mod_gets_padded_range_and_low_confidence_is_disabled() {
+    fn price_filter_overrides_and_combined_totals_use_only_minimums() {
+        let (estimator, matcher) = test_estimator("minimums");
+        matcher.load_stats(&[
+            StatEntry::new("explicit.life", "# to maximum Life", Some("explicit")),
+            StatEntry::new("explicit.cold", "#% to Cold Resistance", Some("explicit")),
+            StatEntry::new("explicit.fire", "#% to Fire Resistance", Some("explicit")),
+            StatEntry::new(
+                "pseudo.pseudo_total_elemental_resistance",
+                "#% total Elemental Resistance",
+                Some("pseudo"),
+            ),
+        ]);
+        let item = poe2holder_core::ItemParser::parse("Item Class: Rings\nRarity: Rare\nDoom Loop\nGold Ring\n--------\n+80 to maximum Life\n+25% to Cold Resistance\n+35% to Fire Resistance").unwrap();
+        let mut defaults = estimator.price_modifier_defaults(&item).unwrap();
+        assert_eq!(defaults.enabled_indices, HashSet::from([0]));
+        defaults.filters.minimums.insert(0, Some(72.0));
+        let plan = estimator
+            .build_price_plan(
+                &item,
+                Some(&defaults.enabled_indices),
+                &BaseStatFilters::default(),
+                Some(&defaults.filters),
+            )
+            .unwrap();
+        let wire = serde_json::to_value(plan.and_query()).unwrap();
+        assert_eq!(
+            wire["query"]["stats"][0]["filters"],
+            serde_json::json!([
+                {"id":"pseudo.pseudo_total_elemental_resistance", "value":{"min":60.0},"disabled":false},
+                {"id":"explicit.life", "value":{"min":72.0},"disabled":false}
+            ])
+        );
+    }
+
+    #[test]
+    fn price_filter_averages_damage_and_keeps_enum_options_separate() {
+        let (estimator, matcher) = test_estimator("damage");
+        matcher.load_stats(&[
+            StatEntry::new("explicit.fire", "Adds # to # Fire Damage", Some("explicit")),
+            StatEntry::new(
+                "explicit.choice|4",
+                "Grants Fire Resistance",
+                Some("explicit"),
+            ),
+        ]);
+        let item = poe2holder_core::ItemParser::parse("Item Class: Rings\nRarity: Rare\nDoom Loop\nGold Ring\n--------\nAdds 5 to 10 Fire Damage\nAdds 10 to 15 Fire Damage\nGrants Fire Resistance").unwrap();
+        let plan = estimator
+            .build_price_plan(
+                &item,
+                None,
+                &BaseStatFilters::default(),
+                Some(&ModifierFilters::default()),
+            )
+            .unwrap();
+        let wire = serde_json::to_value(plan.and_query()).unwrap();
+        assert_eq!(
+            wire["query"]["stats"][0]["filters"],
+            serde_json::json!([
+                {"id":"explicit.fire","value":{"min":20.0},"disabled":false},
+                {"id":"explicit.choice","value":{"option":4},"disabled":false}
+            ])
+        );
+    }
+
+    #[test]
+    fn price_waystone_uses_tier_and_rewards_even_without_selected_modifiers() {
+        let (estimator, _) = test_estimator("waystone-rewards");
+        let item = poe2holder_core::ItemParser::parse("Item Class: Waystones\nRarity: Rare\nTest\nWaystone (Tier 15)\n--------\nMonster Pack Size: +35%\nItem Rarity: +80%\nWaystone Drop Chance: +250%\nRevives Available: 0\n--------\nMonsters deal 30% of Damage as Extra Fire").unwrap();
+        let mut plan = estimator
+            .build_price_plan(
+                &item,
+                Some(&HashSet::new()),
+                &BaseStatFilters::default(),
+                Some(&ModifierFilters::default()),
+            )
+            .unwrap();
+        plan.fit_trade_limit();
+        let query = plan.and_query();
+        assert!(query.complexity() <= 50);
+        assert!(query.query.stats.is_none());
+        let wire = serde_json::to_value(query).unwrap();
+        assert_eq!(
+            wire["query"]["filters"]["map_filters"]["filters"],
+            serde_json::json!({
+                "map_tier":{"min":15.0,"max":15.0}, "map_packsize":{"min":35.0}, "map_bonus":{"min":250.0}, "map_iir":{"min":80.0}
+            })
+        );
+    }
+
+    #[test]
+    fn price_limit_keeps_strongest_rolls_and_reports_removed_filters() {
+        let (estimator, matcher) = test_estimator("limit");
+        matcher.load_stats(&[
+            StatEntry::new("explicit.life", "# to maximum Life", Some("explicit")),
+            StatEntry::new("explicit.mana", "# to maximum Mana", Some("explicit")),
+            StatEntry::new(
+                "explicit.melee",
+                "# to Level of all Melee Skills",
+                Some("explicit"),
+            ),
+            StatEntry::new(
+                "explicit.physical",
+                "#% increased Physical Damage",
+                Some("explicit"),
+            ),
+        ]);
+        let item = poe2holder_core::ItemParser::parse("Item Class: Spears\nRarity: Rare\nTest\nHunting Spear\n--------\n+50 to maximum Mana\n+70 to maximum Life\n+3 to Level of all Melee Skills\n120% increased Physical Damage").unwrap();
+        let stats = BaseStatFilters {
+            dps: Some(RangeFilter {
+                min: Some(230.0),
+                max: None,
+            }),
+            pdps: Some(RangeFilter {
+                min: Some(100.0),
+                max: None,
+            }),
+            ..Default::default()
+        };
+        let mut plan = estimator
+            .build_price_plan(&item, None, &stats, Some(&ModifierFilters::default()))
+            .unwrap();
+        let omitted = plan.fit_trade_limit();
+        assert!(plan.and_query().complexity() <= 50);
+        assert_eq!(plan.stat_group.filters[0].id, "explicit.melee");
+        assert!(omitted.iter().any(|s| s == "+50 to maximum Mana"));
+        assert!(omitted.iter().any(|s| s == "pDPS"));
+    }
+
+    #[test]
+    fn different_damage_types_are_unmatched() {
         let trade = Arc::new(TradeClient::new(test_cache("explicit-trade")));
         let scout = Arc::new(Poe2ScoutClient::new(test_cache("explicit-scout")));
         let matcher = Arc::new(ModMatcher::new());
@@ -1747,30 +2310,20 @@ mod tests {
         item.explicit_mods.push(Mod {
             text: "Adds 5 to 10 Fire Damage".to_string(),
             tier: None,
+            roll_range: None,
             values: vec![5.0, 10.0],
         });
         let plan = estimator
             .build_mod_search_plan(&item, None, &BaseStatFilters::default())
             .unwrap();
-        // Life folds into a pseudo total (enabled); the fire damage mod matches by word overlap
-        // with confidence ~0.48 (< 0.5), so it is sent disabled and excluded from the AND group.
-        assert_eq!(plan.all_stat_filters.len(), 2);
         assert_eq!(plan.active_count, 1);
-        assert_eq!(plan.stat_group.filters.len(), 1);
         assert_eq!(plan.stat_group.filters[0].id, "pseudo.pseudo_total_life");
-
-        let condition = &plan.all_stat_filters[1];
-        assert_eq!(condition.id, "explicit.stat_2");
-        assert!(condition.disabled);
-        let range = condition.value.as_ref().unwrap();
-        assert_eq!(range.min, Some(4.0)); // 5 * 0.8
-        assert_eq!(range.max, Some(12.0)); // 10 * 1.2
-
-        // Relaxed count mode keeps every condition (including disabled ones), like Swift.
-        let relaxed = plan.relaxed_query();
-        let group = &relaxed.query.stats.as_ref().unwrap()[0];
-        assert_eq!(group.filters.len(), 2);
-        assert!(group.filters[1].disabled);
+        assert_eq!(plan.unmatched.len(), 1);
+        assert_eq!(plan.unmatched[0].text, "Adds 5 to 10 Fire Damage");
+        assert_eq!(
+            plan.relaxed_query().query.stats.unwrap()[0].filters.len(),
+            1
+        );
     }
 
     #[test]
@@ -1801,11 +2354,13 @@ mod tests {
         item.implicit_mods.push(Mod {
             text: "+24% to Lightning Resistance".into(),
             tier: None,
+            roll_range: None,
             values: vec![24.0],
         });
         item.explicit_mods.push(Mod {
             text: "+14% to all Elemental Resistances".into(),
             tier: None,
+            roll_range: None,
             values: vec![14.0],
         });
         let plan = estimator
@@ -1857,11 +2412,13 @@ mod tests {
             Mod {
                 text: "+14% to all Elemental Resistances".into(),
                 tier: None,
+                roll_range: None,
                 values: vec![14.0],
             },
             Mod {
                 text: "+30% to Cold Resistance".into(),
                 tier: None,
+                roll_range: None,
                 values: vec![30.0],
             },
         ];
@@ -1898,6 +2455,7 @@ mod tests {
         item.explicit_mods.push(Mod {
             text: "10% increased Movement Speed".into(),
             tier: None,
+            roll_range: None,
             values: vec![10.0],
         });
         let plan = estimator
@@ -1933,11 +2491,13 @@ mod tests {
             Mod {
                 text: "+40% to Cold Resistance".into(),
                 tier: None,
+                roll_range: None,
                 values: vec![40.0],
             },
             Mod {
                 text: "+10% to Cold Resistance per Socket".into(),
                 tier: None,
+                roll_range: None,
                 values: vec![10.0],
             },
         ];
@@ -1959,6 +2519,7 @@ mod tests {
         item.explicit_mods.push(Mod {
             text: "+30% to Cold Resistance".to_string(),
             tier: None,
+            roll_range: None,
             values: vec![30.0],
         });
         let all_plan = estimator

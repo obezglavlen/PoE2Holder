@@ -42,6 +42,8 @@ pub struct ParsedItem {
     pub rune_mods: Vec<Mod>,
     #[serde(default)]
     pub corrupted_mods: Vec<Mod>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub desecrated_mods: Vec<Mod>,
 
     // Waystone specific
     #[serde(default)]
@@ -163,6 +165,7 @@ impl ParsedItem {
             fractured_mods: Vec::new(),
             rune_mods: Vec::new(),
             corrupted_mods: Vec::new(),
+            desecrated_mods: Vec::new(),
             waystone_tier: None,
             waystone_area_level: None,
             waystone_monster_level: None,
@@ -251,6 +254,8 @@ pub struct Mod {
     pub tier: Option<i32>,
     #[serde(default)]
     pub values: Vec<f64>,
+    #[serde(default, skip_serializing_if = "Option::is_none", rename = "rollRange")]
+    pub roll_range: Option<[f64; 2]>,
 }
 
 impl PartialEq for Mod {
@@ -300,6 +305,7 @@ enum ModCategory {
     Fractured,
     Rune,
     Corrupted,
+    Desecrated,
 }
 
 const PROPERTY_NAMES: &[&str] = &[
@@ -325,6 +331,16 @@ const PROPERTY_NAMES: &[&str] = &[
     "spirit",
     "waystone tier",
     "waystone drop chance",
+    "waystone drop chance modifier",
+    "monster pack size",
+    "waystone pack size",
+    "waystone packsize",
+    "waystone iir",
+    "waystone revives",
+    "uses remaining",
+    "uses left",
+    "remaining uses",
+    "uses",
     "area level",
     "charm slots",
     "sockets",
@@ -369,7 +385,14 @@ impl ItemParser {
     pub fn parse(raw_text: &str) -> Option<ParsedItem> {
         let lines: Vec<String> = raw_text
             .split('\n')
-            .map(|l| l.trim().to_string())
+            .map(|l| {
+                l.replace(
+                    ['\u{200b}', '\u{200c}', '\u{200d}', '\u{2060}', '\u{feff}'],
+                    "",
+                )
+                .trim()
+                .to_string()
+            })
             .filter(|l| !l.is_empty())
             .collect();
 
@@ -411,7 +434,16 @@ impl ItemParser {
         for line in header.iter().skip(consumed) {
             parse_section(&mut item, &[line.clone()]);
         }
+        let mut has_mod_section = false;
         for section in sections.iter().skip(1) {
+            if item.rarity == Rarity::Unique
+                && has_mod_section
+                && detect_section(section) == Section::Mods
+                && !section.iter().any(|line| is_unique_modifier(line))
+            {
+                continue;
+            }
+            has_mod_section |= detect_section(section) == Section::Mods;
             parse_section(&mut item, section);
         }
 
@@ -473,6 +505,10 @@ fn is_flag_line(line: &str) -> bool {
         "Unidentified",
         "Mirrored",
         "Sanctified",
+        "Desecrated",
+        "Veiled",
+        "Unrevealed",
+        "Double Corrupted",
     ]
     .contains(&line)
 }
@@ -485,7 +521,12 @@ fn detect_section(lines: &[String]) -> Section {
     if first.starts_with("Requirements:") || first.starts_with("Requires:") {
         return Section::Requirements;
     }
-    if first.starts_with("Item Level:") {
+    if first.starts_with("Item Level:")
+        && lines
+            .iter()
+            .skip(1)
+            .all(|line| is_flag_line(line) || is_property_line(line))
+    {
         return Section::Header;
     }
     if lines.iter().all(|l| is_flag_line(l)) {
@@ -604,7 +645,10 @@ fn parse_header(item: &mut ParsedItem, lines: &[String]) {
     for line in lines {
         if let Some(rest) = line.strip_prefix("Item Level:") {
             item.item_level = clean_value(rest).parse::<i32>().ok();
-        } else if line == "Corrupted" || line == "Twice Corrupted" {
+        } else if matches!(
+            line.as_str(),
+            "Corrupted" | "Twice Corrupted" | "Double Corrupted"
+        ) {
             item.corrupted = true;
         } else if line == "Unidentified" {
             item.identified = false;
@@ -622,7 +666,10 @@ fn parse_properties(item: &mut ParsedItem, lines: &[String]) {
             item.item_level = clean_value(rest).parse::<i32>().ok();
             continue;
         }
-        if line == "Corrupted" || line == "Twice Corrupted" {
+        if matches!(
+            line.as_str(),
+            "Corrupted" | "Twice Corrupted" | "Double Corrupted"
+        ) {
             item.corrupted = true;
             continue;
         }
@@ -668,15 +715,21 @@ fn parse_properties(item: &mut ParsedItem, lines: &[String]) {
             "waystone tier" => item.waystone_tier = Some(parsed_single()),
             "area level" => item.waystone_area_level = Some(parsed_single()),
             "monster level" => item.waystone_monster_level = Some(parsed_single()),
-            "revives available" => item.waystone_revives = Some(parsed_single()),
-            "item rarity" => item.waystone_rarity = Some(parsed_single()),
+            "waystone revives" | "revives available" => {
+                item.waystone_revives = Some(parsed_single())
+            }
+            "waystone iir" | "item rarity" => item.waystone_rarity = Some(parsed_single()),
             "item quantity" => item.waystone_quantity = Some(parsed_single()),
-            "pack size" => item.waystone_pack_size = Some(parsed_single()),
+            "waystone packsize" | "waystone pack size" | "monster pack size" | "pack size" => {
+                item.waystone_pack_size = Some(parsed_single())
+            }
+            "waystone drop chance modifier" | "waystone drop chance" => {
+                item.waystone_drop_chance = Some(parsed_single())
+            }
             "monster rarity" => item.waystone_monster_rarity = Some(parsed_single()),
             "monster effectiveness" => {
                 item.waystone_monster_effectiveness = Some(parsed_single())
             }
-            "waystone drop chance" => item.waystone_drop_chance = Some(parsed_single()),
             _ => {}
         }
     }
@@ -705,6 +758,7 @@ struct RawModGroup {
     tier: Option<i32>,
     category: Option<ModCategory>,
     lines: Vec<String>,
+    ranges: Vec<Option<[f64; 2]>>,
     is_header_group: bool,
 }
 
@@ -713,44 +767,41 @@ fn parse_mods(item: &mut ParsedItem, lines: &[String]) {
     let mut open_header_index: Option<usize> = None;
     let mut pending_tier: Option<i32> = None;
     let mut pending_category: Option<ModCategory> = None;
-    let mut skipping_reminder = false;
-
-    for line in lines {
-        if skipping_reminder {
-            if line.ends_with(')') {
-                skipping_reminder = false;
-            }
+    let mut skip_until = 0;
+    for (index, line) in lines.iter().enumerate() {
+        if index < skip_until {
+            continue;
+        }
+        if let Some(count) = reminder_lines(&lines[index..]) {
+            skip_until = index + count;
             continue;
         }
 
-        if is_flavor_line(line) {
+        if is_flavor_line(line) || line.ends_with(" Attribute Requirements") && line.contains("% ")
+        {
             open_header_index = None;
             continue;
         }
 
         // Advanced copy modifier header: { Prefix Modifier "Hale" (Tier: 3) — Life }
         if line.starts_with('{') && line.ends_with('}') {
-            pending_tier = first_int(line, r"\(Tier:\s*(\d+)\)");
+            pending_tier = first_int(line, r"(?i)\(Tier:\s*(\d+)\)");
             pending_category = category_from_advanced_header(line);
             groups.push(RawModGroup {
                 tier: pending_tier,
                 category: pending_category,
                 lines: Vec::new(),
+                ranges: Vec::new(),
                 is_header_group: true,
             });
             open_header_index = Some(groups.len() - 1);
             continue;
         }
 
-        // Reminder text lines are wrapped in parentheses.
-        if line.starts_with('(') {
-            if !line.ends_with(')') {
-                skipping_reminder = true;
-            }
-            continue;
-        }
-
-        if line == "Corrupted" || line == "Twice Corrupted" {
+        if matches!(
+            line.as_str(),
+            "Corrupted" | "Twice Corrupted" | "Double Corrupted"
+        ) {
             item.corrupted = true;
             open_header_index = None;
             continue;
@@ -760,12 +811,17 @@ fn parse_mods(item: &mut ParsedItem, lines: &[String]) {
             open_header_index = None;
             continue;
         }
+        if is_flag_line(line) {
+            open_header_index = None;
+            continue;
+        }
         if let Some(rest) = line.strip_prefix("Item Level:") {
             item.item_level = clean_value(rest).parse::<i32>().ok();
             open_header_index = None;
             continue;
         }
         if let Some(header_category) = section_header_category(line) {
+            pending_tier = None;
             pending_category = Some(header_category);
             open_header_index = None;
             continue;
@@ -782,40 +838,28 @@ fn parse_mods(item: &mut ParsedItem, lines: &[String]) {
             continue;
         }
 
-        let mut text = line.clone();
+        let mut text = line
+            .trim_end_matches(" — Unscalable Value")
+            .trim_end_matches(" – Unscalable Value")
+            .trim_end_matches(" - Unscalable Value")
+            .to_string();
         let mut mod_category = pending_category;
-
-        // Trailing tag, e.g. "+24% to Cold Resistance (rune)".
         if let Some(tag) = trailing_tag(&text) {
-            let suffix = format!("({})", tag);
-            if let Some(stripped) = text.strip_suffix(&suffix) {
-                text = stripped.trim().to_string();
-            }
+            text.truncate(text.len() - tag.len() - 2);
+            text = text.trim().to_string();
             mod_category = category_for_tag(tag).or(mod_category);
         }
 
         // Tier annotation on the mod line: "text (Tier: N)".
         let mut tier = pending_tier;
-        if let Ok(re) = Regex::new(r"\(Tier:\s*\d+\)") {
-            if let Some(m) = re.find(&text) {
-                tier = first_int(&text[m.start()..m.end()], r"(\d+)");
-                text = format!("{}{}", &text[..m.start()], &text[m.end()..])
-                    .trim()
-                    .to_string();
-            }
+        static TIER: std::sync::OnceLock<Regex> = std::sync::OnceLock::new();
+        let re = TIER.get_or_init(|| Regex::new(r"(?i)\(Tier:\s*(\d+)\)").unwrap());
+        if let Some(caps) = re.captures(&text) {
+            tier = caps[1].parse().ok();
+            text = re.replace(&text, "").into_owned();
         }
 
-        // Strip advanced-copy roll ranges: "+78(70-84) to maximum Life" -> "+78 to maximum Life".
-        // Swift uses a look-behind `(?<=\d)\(...\)`; Rust regex has no look-behind, so the
-        // preceding digit is captured and re-emitted via "$1" (equivalent matching semantics).
-        if let Ok(re) = Regex::new(r"(\d)\(-?\d+(?:\.\d+)?(?:--?\d+(?:\.\d+)?)?\)") {
-            text = re.replace_all(&text, "$1").into_owned();
-        }
-        text = text
-            .replace(" — Unscalable Value", "")
-            .replace(" - Unscalable Value", "")
-            .trim()
-            .to_string();
+        let (text, range) = strip_roll_ranges(&text);
 
         if text.is_empty() {
             continue;
@@ -827,6 +871,7 @@ fn parse_mods(item: &mut ParsedItem, lines: &[String]) {
 
         if let Some(index) = open_header_index {
             groups[index].lines.push(text);
+            groups[index].ranges.push(range);
             if let Some(category) = mod_category {
                 groups[index].category = Some(category);
             }
@@ -838,65 +883,63 @@ fn parse_mods(item: &mut ParsedItem, lines: &[String]) {
                 tier,
                 category: Some(mod_category.unwrap_or(ModCategory::Explicit)),
                 lines: vec![text],
+                ranges: vec![range],
                 is_header_group: false,
             });
         }
     }
 
-    // Resolve wrapped lines vs separate mods using known trade stat templates.
-    // A header group can contain one wrapped mod (Bloodletting Dagger) or several hybrid stats.
-    let mut index = 0;
-    while index < groups.len() {
-        if groups[index].is_header_group {
-            let tiers = groups[index].tier;
-            let category = groups[index].category.unwrap_or(ModCategory::Explicit);
-            let segments = crate::stat_templates::StatTemplates::shared()
-                .segment(&groups[index].lines);
-            for segment in segments {
-                let text = segment.join(" ");
-                let values = extract_values(&text);
-                let mod_ = Mod {
+    // Segment each advanced header independently. Plain lines can wrap across
+    // adjacent lines of the same type, but never across a new header.
+    let mut groups = groups.into_iter().peekable();
+    while let Some(mut group) = groups.next() {
+        let category = group.category.unwrap_or(ModCategory::Explicit);
+        if !group.is_header_group {
+            while groups.peek().is_some_and(|next| {
+                !next.is_header_group && next.category == group.category && next.tier == group.tier
+            }) {
+                let next = groups.next().unwrap();
+                group.lines.extend(next.lines);
+                group.ranges.extend(next.ranges);
+            }
+        }
+        let mut cursor = 0;
+        for segment in crate::stat_templates::StatTemplates::shared().segment(&group.lines) {
+            let text = segment.join(" ");
+            let end = cursor + segment.len();
+            let roll_range = group.ranges[cursor..end].iter().flatten().next().copied();
+            cursor = end;
+            append_mod(
+                item,
+                Mod {
+                    values: extract_values(&text),
                     text,
-                    tier: tiers,
-                    values,
-                };
-                append_mod(item, mod_, category);
-            }
-            index += 1;
-        } else {
-            // Consecutive simple-format lines from the same section are segmented together.
-            let run_category = groups[index].category.unwrap_or(ModCategory::Explicit);
-            let mut end = index;
-            let mut run: Vec<(Option<i32>, Vec<String>)> = Vec::new();
-            while end < groups.len()
-                && !groups[end].is_header_group
-                && groups[end].category.unwrap_or(ModCategory::Explicit) == run_category
-            {
-                run.push((groups[end].tier, groups[end].lines.clone()));
-                end += 1;
-            }
-            let run_lines: Vec<String> = run.iter().flat_map(|(_, ls)| ls.clone()).collect();
-            let mut cursor = 0usize;
-            let segments = crate::stat_templates::StatTemplates::shared().segment(&run_lines);
-            for segment in segments {
-                let text = segment.join(" ");
-                let tier = if cursor < run.len() {
-                    run[cursor].0
-                } else {
-                    None
-                };
-                let values = extract_values(&text);
-                let mod_ = Mod {
-                    text,
-                    tier,
-                    values,
-                };
-                append_mod(item, mod_, run_category);
-                cursor += segment.len();
-            }
-            index = end;
+                    tier: group.tier,
+                    roll_range,
+                },
+                category,
+            );
         }
     }
+}
+
+fn strip_roll_ranges(text: &str) -> (String, Option<[f64; 2]>) {
+    static RANGE: std::sync::OnceLock<Regex> = std::sync::OnceLock::new();
+    let range = RANGE.get_or_init(|| {
+        Regex::new(r"(\d)\((-?\d+(?:\.\d+)?)(?:[-–—](-?\d+(?:\.\d+)?))?\)").unwrap()
+    });
+    let mut first = None;
+    let stripped = range.replace_all(text, |caps: &regex::Captures<'_>| {
+        if first.is_none() {
+            let low = caps[2].parse::<f64>().unwrap();
+            let high = caps
+                .get(3)
+                .map_or(low, |v| v.as_str().parse::<f64>().unwrap());
+            first = Some([low.min(high), low.max(high)]);
+        }
+        caps[1].to_string()
+    });
+    (stripped.trim().to_string(), first)
 }
 
 fn append_mod(item: &mut ParsedItem, mod_: Mod, category: ModCategory) {
@@ -908,10 +951,68 @@ fn append_mod(item: &mut ParsedItem, mod_: Mod, category: ModCategory) {
         ModCategory::Fractured => item.fractured_mods.push(mod_),
         ModCategory::Rune => item.rune_mods.push(mod_),
         ModCategory::Corrupted => item.corrupted_mods.push(mod_),
+        ModCategory::Desecrated => item.desecrated_mods.push(mod_),
     }
 }
 
 // MARK: - Mod helpers
+
+fn is_unique_modifier(line: &str) -> bool {
+    line.starts_with(['{', '+', '-'])
+        || line.starts_with(|c: char| c.is_ascii_digit())
+        || trailing_tag(line).is_some()
+        || section_header_category(line).is_some()
+        || [
+            "Remembrancing ",
+            "Glorifying ",
+            "Passives in Radius ",
+            "Only affects Passives ",
+            "Allocates ",
+            "Small Passive Skills in Radius ",
+            "Notable Passive Skills in Radius ",
+        ]
+        .iter()
+        .any(|prefix| line.starts_with(prefix))
+}
+
+fn reminder_lines(lines: &[String]) -> Option<usize> {
+    let first = &lines[0];
+    let lower = first.to_ascii_lowercase();
+    if lower == "all added passive skills are small unless otherwise specified"
+        || lower == "added passive skills are never considered to be in radius by other jewels"
+        || (lower.contains(" exposure applies -") && lower.ends_with(" seconds"))
+    {
+        return Some(1);
+    }
+    if !first.starts_with('(') {
+        return None;
+    }
+    // Only consume a complete explanation. An open parenthesis must not hide
+    // the following modifier or the next advanced description.
+    let mut text = String::new();
+    for (i, line) in lines.iter().take(4).enumerate() {
+        if i > 0
+            && (line.starts_with(['{', '+', '-']) || line.starts_with(|c: char| c.is_ascii_digit()))
+        {
+            break;
+        }
+        text.push_str(line);
+        let mut trimmed = text.trim_end_matches('.');
+        if let Some(tag) = trailing_tag(trimmed) {
+            trimmed = trimmed[..trimmed.len() - tag.len() - 2]
+                .trim_end()
+                .trim_end_matches('.');
+        }
+        if trimmed.contains(')') {
+            return (trimmed.ends_with(')')
+                && trimmed.contains(' ')
+                && trimmed.contains(|c: char| c.is_alphabetic()))
+            .then_some(i + 1);
+        }
+        text.push(' ');
+    }
+    None
+}
 
 fn is_flavor_line(text: &str) -> bool {
     let lower = text.to_lowercase();
@@ -925,7 +1026,10 @@ fn is_flavor_line(text: &str) -> bool {
 fn trailing_tag(line: &str) -> Option<&'static str> {
     const TAGS: &[&str] = &[
         "implicit",
+        "explicit",
         "rune",
+        "augment",
+        "augmented",
         "enchant",
         "fractured",
         "crafted",
@@ -933,15 +1037,16 @@ fn trailing_tag(line: &str) -> Option<&'static str> {
         "desecrated",
         "mutated",
     ];
-    TAGS.iter()
-        .copied()
-        .find(|tag| line.ends_with(&format!("({})", tag)))
+    let tag = line.strip_suffix(')')?.rsplit_once('(')?.1;
+    TAGS.iter().copied().find(|t| tag.eq_ignore_ascii_case(t))
 }
 
 fn category_for_tag(tag: &str) -> Option<ModCategory> {
     match tag {
         "implicit" => Some(ModCategory::Implicit),
-        "rune" => Some(ModCategory::Rune),
+        "rune" | "augment" | "augmented" => Some(ModCategory::Rune),
+        "explicit" => Some(ModCategory::Explicit),
+        "desecrated" => Some(ModCategory::Desecrated),
         "enchant" => Some(ModCategory::Enchant),
         "fractured" => Some(ModCategory::Fractured),
         "crafted" => Some(ModCategory::Crafted),
@@ -951,29 +1056,29 @@ fn category_for_tag(tag: &str) -> Option<ModCategory> {
 }
 
 fn category_from_advanced_header(line: &str) -> Option<ModCategory> {
-    let lower = line.to_lowercase();
-    if lower.contains("implicit") {
-        return Some(ModCategory::Implicit);
+    let head = line
+        .trim_start_matches('{')
+        .trim()
+        .split('"')
+        .next()?
+        .to_ascii_lowercase();
+    if head.contains("desecrated") {
+        return Some(ModCategory::Desecrated);
     }
-    if lower.contains("enchant") {
-        return Some(ModCategory::Enchant);
-    }
-    if lower.contains("fractured") {
+    if head.contains("fractured") {
         return Some(ModCategory::Fractured);
     }
-    if lower.contains("rune") {
-        return Some(ModCategory::Rune);
-    }
-    if lower.contains("crafted") {
+    if head.contains("crafted") {
         return Some(ModCategory::Crafted);
     }
-    if lower.contains("corrupted") {
-        return Some(ModCategory::Corrupted);
+    match head.split_whitespace().next()? {
+        "implicit" => Some(ModCategory::Implicit),
+        "enchant" | "enchantment" => Some(ModCategory::Enchant),
+        "rune" | "augment" => Some(ModCategory::Rune),
+        "corrupted" => Some(ModCategory::Corrupted),
+        "prefix" | "suffix" | "explicit" => Some(ModCategory::Explicit),
+        _ => None,
     }
-    if lower.contains("prefix modifier") || lower.contains("suffix modifier") {
-        return Some(ModCategory::Explicit);
-    }
-    None
 }
 
 fn section_header_category(line: &str) -> Option<ModCategory> {
@@ -983,7 +1088,8 @@ fn section_header_category(line: &str) -> Option<ModCategory> {
         "Crafted Modifiers:" => Some(ModCategory::Crafted),
         "Enchantments:" => Some(ModCategory::Enchant),
         "Fractured Modifiers:" => Some(ModCategory::Fractured),
-        "Rune Modifiers:" => Some(ModCategory::Rune),
+        "Rune Modifiers:" | "Augments:" => Some(ModCategory::Rune),
+        "Desecrated Modifiers:" => Some(ModCategory::Desecrated),
         "Corrupted Modifiers:" => Some(ModCategory::Corrupted),
         _ => None,
     }
@@ -996,10 +1102,9 @@ fn first_int(text: &str, pattern: &str) -> Option<i32> {
 }
 
 fn extract_values(text: &str) -> Vec<f64> {
-    let Ok(regex) = Regex::new(r"-?\d+(?:\.\d+)?") else {
-        return Vec::new();
-    };
-    regex
+    static NUMBERS: std::sync::OnceLock<Regex> = std::sync::OnceLock::new();
+    NUMBERS
+        .get_or_init(|| Regex::new(r"-?\d+(?:\.\d+)?").unwrap())
         .find_iter(text)
         .filter_map(|m| m.as_str().parse::<f64>().ok())
         .collect()

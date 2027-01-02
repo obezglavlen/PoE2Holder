@@ -242,8 +242,14 @@ impl TradeTabQuery {
                 } else {
                     None
                 };
+                let (id, option) = stat
+                    .id
+                    .rsplit_once('|')
+                    .and_then(|(id, suffix)| Some((id, Some(suffix.parse().ok()?))))
+                    .unwrap_or((&stat.id, None));
                 Some(StatCondition {
-                    id: stat.id.clone(),
+                    id: id.to_owned(),
+                    option,
                     value: range,
                     disabled: false,
                 })

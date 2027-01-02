@@ -597,6 +597,7 @@ pub fn run() {
             commands::clear_cache,
             commands::read_log,
             commands::clear_log,
+            commands::price_modifier_defaults,
             commands::price_check,
             commands::open_trade_url,
             commands::scout_currencies,

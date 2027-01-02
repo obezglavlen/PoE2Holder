@@ -15,9 +15,11 @@ fn numbers_in(text: &str) -> Vec<f64> {
 
 fn make_match(text: &str, r#type: ModType, confidence: f64) -> ModMatch {
     ModMatch {
+        index: 0,
         r#mod: Mod {
             text: text.to_string(),
             tier: None,
+            roll_range: None,
             values: numbers_in(text),
         },
         result: MatchResult {

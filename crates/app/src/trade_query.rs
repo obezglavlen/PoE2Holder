@@ -14,6 +14,29 @@ pub struct TradeQuery {
 
 impl TradeQuery {
     /// Default sort: cheapest first.
+    /// Estimated trade-site cost for a price check, based on the fields sent on the wire.
+    pub(crate) fn complexity(&self) -> usize {
+        let body = &self.query;
+        let identities = usize::from(body.name.is_some()) + usize::from(body.r#type.is_some());
+        let stats: usize = body
+            .stats
+            .iter()
+            .flatten()
+            .map(|group| 10 + 5 * group.filters.len())
+            .sum();
+        let filters = body.filters.as_ref().map_or(0, |filters| {
+            let wire = serde_json::to_value(filters).expect("trade filters serialize to JSON");
+            let groups = wire.as_object().expect("trade filters are an object");
+            let fields: usize = groups
+                .values()
+                .filter_map(|group| group["filters"].as_object())
+                .map(|group| group.len())
+                .sum();
+            5 * (1 + groups.len() + fields)
+        });
+        10 + identities * 5 + stats + filters
+    }
+
     pub fn default_sort() -> SortCriteria {
         SortCriteria::price("asc")
     }
@@ -66,6 +89,8 @@ pub struct StatCountValue {
 #[derive(Serialize)]
 struct WireRange {
     #[serde(skip_serializing_if = "Option::is_none")]
+    option: Option<u64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
     min: Option<f64>,
     #[serde(skip_serializing_if = "Option::is_none")]
     max: Option<f64>,
@@ -85,9 +110,10 @@ pub(crate) fn serialize_conditions<S: Serializer>(
 ) -> Result<S::Ok, S::Error> {
     serializer.collect_seq(conditions.iter().map(|condition| WireCondition {
         id: &condition.id,
-        value: condition.value.as_ref().map(|range| WireRange {
-            min: range.min,
-            max: range.max,
+        value: (condition.value.is_some() || condition.option.is_some()).then(|| WireRange {
+            option: condition.option,
+            min: condition.value.as_ref().and_then(|range| range.min),
+            max: condition.value.as_ref().and_then(|range| range.max),
         }),
         disabled: condition.disabled,
     }))
@@ -310,6 +336,7 @@ mod tests {
                     filters: vec![
                         StatCondition {
                             id: "explicit.stat_1".into(),
+                            option: None,
                             value: Some(ValueRange {
                                 min: Some(10.0),
                                 max: None,
@@ -318,6 +345,7 @@ mod tests {
                         },
                         StatCondition {
                             id: "explicit.stat_2".into(),
+                            option: None,
                             value: None,
                             disabled: true,
                         },

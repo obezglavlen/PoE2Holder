@@ -49,13 +49,183 @@ pub struct ItemCardStatEditor {
     pub on_change: EventHandler<(usize, String, String)>,
 }
 
-/// Optional interactive mod toggles. Indices are into the flattened [`ItemCardData::mods`]
-/// order (same order as `ParsedItem::typed_mods` for clipboard items).
+pub use poe2holder_core::PriceModifiers;
+
+fn toggle_modifier(selection: &mut PriceModifiers, item: &ParsedItem, index: usize) {
+    if !selection.enabled_indices.remove(&index) {
+        selection.enabled_indices.insert(index);
+        let (attributes, elemental) = item.combined_stats();
+        if attributes.is_some_and(|s| s.indices.contains(&index)) {
+            selection.filters.total_attributes = None;
+        }
+        if elemental.is_some_and(|s| s.indices.contains(&index)) {
+            selection.filters.total_elemental_resistance = None;
+        }
+    }
+}
+
+fn set_all(selection: &mut PriceModifiers, enabled: bool) {
+    selection.filters.total_attributes = None;
+    selection.filters.total_elemental_resistance = None;
+    selection.enabled_indices = if enabled {
+        selection.supported_indices.clone()
+    } else {
+        HashSet::new()
+    };
+}
+
+/// Modifier indices follow ParsedItem::typed_mods, including unchecked rows.
 #[derive(Clone, PartialEq)]
 pub struct ItemCardModToggles {
-    pub enabled_indices: HashSet<usize>,
-    pub on_toggle: EventHandler<usize>,
-    pub on_set_all: EventHandler<bool>,
+    pub item: std::rc::Rc<ParsedItem>,
+    pub selection: PriceModifiers,
+    pub on_change: EventHandler<PriceModifiers>,
+}
+
+impl ItemCardModToggles {
+    fn modifier_row(
+        &self,
+        modifier: &ItemCardMod,
+        index: usize,
+        key: usize,
+        roll_range: Option<[f64; 2]>,
+    ) -> Element {
+        let enabled = self.selection.enabled_indices.contains(&index);
+        let supported = self.selection.supported_indices.contains(&index);
+        let mut toggled = self.selection.clone();
+        let mut edited = self.selection.clone();
+        let change = self.on_change;
+        let item = self.item.clone();
+        let tooltip = if supported {
+            roll_range.map(|[lo, hi]| format!("Roll range {lo}–{hi}"))
+        } else {
+            Some("No matching trade stat".to_string())
+        };
+        let default_min = edited.rolls.get(index).copied().flatten();
+        let min = edited
+            .filters
+            .minimums
+            .get(&index)
+            .copied()
+            .unwrap_or(default_min)
+            .map(|value| value.to_string())
+            .unwrap_or_default();
+        let label = format!("Minimum for {}", modifier.text);
+        let text_class = if enabled {
+            "mod-text--on"
+        } else {
+            "mod-text--off"
+        };
+        rsx! {
+            div { class: "mod-filter", key: "mod-{key}",
+                button {
+                    title: tooltip,
+                    disabled: !supported,
+                    r#type: "button",
+                    class: "mod-row",
+                    role: "checkbox",
+                    "aria-checked": if enabled { "true" } else { "false" },
+                    onclick: move |_| {
+                        toggle_modifier(&mut toggled, &item, index);
+                        change.call(toggled.clone());
+                    },
+                    span { class: "mod-row__socket", PoCheckbox { checked: enabled } }
+                    span { class: "mod-row__body",
+                        HighlightedModText { text: modifier.text.clone(), class: text_class.to_string() }
+                    }
+                    if let Some(tier) = modifier.tier {
+                        PoTierBadge { tier: Some(tier) }
+                    }
+                }
+                if enabled && default_min.is_some() {
+                    input {
+                        class: "item-card__stat-input", inputmode: "decimal",
+                        "aria-label": label, placeholder: "Min", value: "{min}",
+                        onchange: move |event| {
+                            let raw = event.value();
+                            let value = raw.parse::<f64>().ok().filter(|v| v.is_finite());
+                            if raw.trim().is_empty() || value.is_some() {
+                                edited.filters.minimums.insert(index, value);
+                                change.call(edited.clone());
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    fn combined_rows(&self) -> Element {
+        if !matches!(self.item.rarity, Rarity::Rare | Rarity::Magic) {
+            return rsx! {};
+        }
+        let (mut attributes, mut elemental) = self.item.combined_stats();
+        if !self.selection.has_attribute_total {
+            attributes = None;
+        }
+        if !self.selection.has_elemental_total {
+            elemental = None;
+        }
+        let mut rows = Vec::new();
+        for (label, total, minimum) in [
+            (
+                "Total Attributes",
+                attributes,
+                self.selection.filters.total_attributes,
+            ),
+            (
+                "Total Elemental Resistance",
+                elemental,
+                self.selection.filters.total_elemental_resistance,
+            ),
+        ] {
+            let Some(total) = total else { continue };
+            let enabled = minimum.is_some();
+            let mut toggled = self.selection.clone();
+            let mut edited = self.selection.clone();
+            let change = self.on_change;
+            let set_min = move |selection: &mut PriceModifiers, value: Option<f64>| {
+                if label == "Total Attributes" {
+                    selection.filters.total_attributes = value;
+                } else {
+                    selection.filters.total_elemental_resistance = value;
+                }
+            };
+            set_min(&mut toggled, (!enabled).then_some(total.total));
+            if !enabled {
+                toggled
+                    .enabled_indices
+                    .retain(|i| !total.indices.contains(i));
+            }
+            let value = minimum.unwrap_or(total.total);
+            rows.push(rsx! {
+                div { class: "mod-filter", key: "{label}",
+                    button {
+                        class: "mod-row", r#type: "button", role: "checkbox",
+                        "aria-checked": enabled,
+                        onclick: move |_| change.call(toggled.clone()),
+                        PoCheckbox { checked: enabled }
+                        span { class: "mod-row__body", "{label} · {total.total}" }
+                    }
+                    if enabled {
+                        input {
+                            class: "item-card__stat-input", inputmode: "decimal",
+                            "aria-label": "{label} minimum", value: "{value}",
+                            onchange: move |event| {
+                                if let Ok(min) = event.value().parse::<f64>() {
+                                    if min.is_finite() {
+                                        set_min(&mut edited, Some(min));
+                                        change.call(edited.clone());
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            });
+        }
+        rsx! { for row in rows { {row} } }
+    }
 }
 
 /// Optional result sorting (Trade tab only): clicking a sortable mod, base stat or the price
@@ -459,7 +629,6 @@ pub fn ItemCard(
         .iter()
         .filter(|group| !group.mods.is_empty())
         .collect();
-    let total_mods: usize = mod_groups.iter().map(|group| group.mods.len()).sum();
     let group_offsets: Vec<usize> = mod_groups
         .iter()
         .scan(0usize, |offset, group| {
@@ -468,10 +637,19 @@ pub fn ItemCard(
             Some(start)
         })
         .collect();
+    let rolls = mod_toggles
+        .as_ref()
+        .map(|t| t.item.all_mods())
+        .unwrap_or_default();
     let mods_header: Element = match &mod_toggles {
         Some(toggles) => {
-            let on_set_all = toggles.on_set_all;
-            let count = format!("{}/{}", toggles.enabled_indices.len(), total_mods);
+            let change = toggles.on_change;
+            let mut all = toggles.selection.clone();
+            let mut none = toggles.selection.clone();
+            set_all(&mut all, true);
+            set_all(&mut none, false);
+            let selected = toggles.selection.enabled_indices.len();
+            let count = format!("{selected}/{}", toggles.selection.supported_indices.len());
             rsx! {
                 div { class: "mods-list__header item-card__mods-header",
                     SectionRule { title: "Modifiers" }
@@ -479,13 +657,13 @@ pub fn ItemCard(
                     PoButton {
                         kind: ButtonKind::Quiet,
                         compact: true,
-                        onclick: move |_| on_set_all.call(true),
+                        onclick: move |_| change.call(all.clone()),
                         "Select all"
                     }
                     PoButton {
                         kind: ButtonKind::Quiet,
                         compact: true,
-                        onclick: move |_| on_set_all.call(false),
+                        onclick: move |_| change.call(none.clone()),
                         "Deselect all"
                     }
                 }
@@ -523,6 +701,9 @@ pub fn ItemCard(
             if !mod_groups.is_empty() {
                 div { class: "item-card__mods",
                     {mods_header}
+                    if let Some(toggles) = &mod_toggles {
+                        {toggles.combined_rows()}
+                    }
                     for (group_index, group) in mod_groups.iter().enumerate() {
                         div { key: "group-{group_index}", class: "item-card__mod-group",
                             if let Some(label) = &group.label {
@@ -532,38 +713,7 @@ pub fn ItemCard(
                                 {
                                     let flat_index = group_offsets[group_index] + mod_index;
                                     match &mod_toggles {
-                                        Some(toggles) => {
-                                            let enabled =
-                                                toggles.enabled_indices.contains(&flat_index);
-                                            let on_toggle = toggles.on_toggle;
-                                            let text_class = if enabled {
-                                                "mod-text--on"
-                                            } else {
-                                                "mod-text--off"
-                                            };
-                                            rsx! {
-                                                button {
-                                                    key: "mod-{mod_index}",
-                                                    r#type: "button",
-                                                    class: "mod-row",
-                                                    role: "checkbox",
-                                                    "aria-checked": if enabled { "true" } else { "false" },
-                                                    onclick: move |_| on_toggle.call(flat_index),
-                                                    span { class: "mod-row__socket",
-                                                        PoCheckbox { checked: enabled }
-                                                    }
-                                                    span { class: "mod-row__body",
-                                                        HighlightedModText {
-                                                            text: modifier.text.clone(),
-                                                            class: text_class.to_string(),
-                                                        }
-                                                    }
-                                                    if let Some(tier) = modifier.tier {
-                                                        PoTierBadge { tier: Some(tier) }
-                                                    }
-                                                }
-                                            }
-                                        }
+                                        Some(toggles) => toggles.modifier_row(modifier, flat_index, mod_index, rolls.get(flat_index).and_then(|m| m.roll_range)),
                                         None => {
                                             let sortable = sort.as_ref().and_then(|sort| {
                                                 let key = modifier.sort_key.clone()?;
@@ -663,6 +813,20 @@ mod tests {
             display_mode: None,
             r#type: None,
         }
+    }
+
+    #[test]
+    fn selecting_individual_roll_replaces_combined_resistance() {
+        let item = poe2holder_core::ItemParser::parse("Item Class: Rings\nRarity: Rare\nTest\nGold Ring\n--------\n+20% to Fire Resistance\n+30% to Cold Resistance").unwrap();
+        let mut selection = PriceModifiers::from_item(&item);
+        assert_eq!(selection.filters.total_elemental_resistance, Some(50.0));
+        toggle_modifier(&mut selection, &item, 1);
+        assert!(selection.filters.total_elemental_resistance.is_none());
+        assert_eq!(selection.enabled_indices, HashSet::from([1]));
+        set_all(&mut selection, true);
+        assert_eq!(selection.enabled_indices, HashSet::from([0, 1]));
+        set_all(&mut selection, false);
+        assert!(selection.enabled_indices.is_empty());
     }
 
     #[test]
@@ -1080,6 +1244,7 @@ Explicit Modifiers:
         let modifier = |text: &str, tier: Option<i32>| Mod {
             text: text.to_string(),
             tier,
+            roll_range: None,
             values: Vec::new(),
         };
         let mut item = ParsedItem::new(Rarity::Rare, "Test", "Base");
@@ -1128,6 +1293,7 @@ Explicit Modifiers:
             r#mod: Mod {
                 text: "+80 to maximum Life".to_string(),
                 tier: Some(1),
+                roll_range: None,
                 values: vec![80.0],
             },
             result: ModMatchResult {

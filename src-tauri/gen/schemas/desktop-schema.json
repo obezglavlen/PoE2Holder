@@ -381,6 +381,12 @@
           "markdownDescription": "Enables the price_check command without any pre-configured scope."
         },
         {
+          "description": "Enables the price_modifier_defaults command without any pre-configured scope.",
+          "type": "string",
+          "const": "allow-price-modifier-defaults",
+          "markdownDescription": "Enables the price_modifier_defaults command without any pre-configured scope."
+        },
+        {
           "description": "Enables the read_clipboard_text command without any pre-configured scope.",
           "type": "string",
           "const": "allow-read-clipboard-text",
@@ -697,6 +703,12 @@
           "type": "string",
           "const": "deny-price-check",
           "markdownDescription": "Denies the price_check command without any pre-configured scope."
+        },
+        {
+          "description": "Denies the price_modifier_defaults command without any pre-configured scope.",
+          "type": "string",
+          "const": "deny-price-modifier-defaults",
+          "markdownDescription": "Denies the price_modifier_defaults command without any pre-configured scope."
         },
         {
           "description": "Denies the read_clipboard_text command without any pre-configured scope.",

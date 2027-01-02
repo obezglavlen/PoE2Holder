@@ -66,6 +66,17 @@ impl Backend for TauriBackend {
         })
     }
 
+    fn price_modifier_defaults(
+        &self,
+        item: ParsedItem,
+    ) -> BackendFuture<poe2holder_core::PriceModifiers> {
+        Box::pin(async move {
+            invoke("price_modifier_defaults", json!({ "item": &item }))
+                .await
+                .unwrap_or_else(|_| poe2holder_core::PriceModifiers::from_item(&item))
+        })
+    }
+
     fn price_check(&self, payload: PriceCheckPayload) -> BackendFuture<Result<PriceSummary, String>> {
         Box::pin(async move { invoke("price_check", json!({ "payload": payload })).await })
     }

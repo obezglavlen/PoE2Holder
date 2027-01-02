@@ -94,6 +94,7 @@ fn test_cold_resistance_prefers_plain_stat_over_per_socketed_gem() {
     let mod_ = Mod {
         text: "+24% to Cold Resistance".to_string(),
         tier: None,
+        roll_range: None,
         values: vec![24.0],
     };
     let result = matcher.match_mod(&mod_, ModType::Explicit).unwrap();
@@ -102,14 +103,14 @@ fn test_cold_resistance_prefers_plain_stat_over_per_socketed_gem() {
 }
 
 #[test]
-fn test_cold_resistance_fuzzy_score_rejects_per_socketed_gem() {
+fn test_unsigned_resistance_prefers_plain_template() {
     let matcher = ModMatcher::new();
     matcher.load_stats(&cold_res_stats());
 
-    // No leading "+", so the numeric-template shortcut does not apply and fuzzy scoring decides.
     let mod_ = Mod {
         text: "24% to Cold Resistance".to_string(),
         tier: None,
+        roll_range: None,
         values: vec![24.0],
     };
     let result = matcher.match_mod(&mod_, ModType::Explicit).unwrap();
@@ -191,6 +192,7 @@ fn local_property_modifiers_select_local_trade_stats() {
         item.explicit_mods.push(Mod {
             text: mod_text.into(),
             tier: None,
+            roll_range: None,
             values: vec![50.0],
         });
         let (matches, unmatched) = matcher.match_all(&item, None);
@@ -217,6 +219,7 @@ fn same_mod_on_item_without_property_uses_global_stat() {
     item.explicit_mods.push(Mod {
         text: "50% increased Armour".into(),
         tier: None,
+        roll_range: None,
         values: vec![50.0],
     });
     let (matches, _) = matcher.match_all(&item, None);

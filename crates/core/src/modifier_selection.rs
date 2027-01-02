@@ -15,9 +15,52 @@ pub struct ModifierFilters {
     pub total_elemental_resistance: Option<f64>,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ModifierRank {
+    pub position: usize,
+    pub weight: u32,
+}
+
+impl ModifierRank {
+    pub fn priority(self) -> &'static str {
+        match self.weight {
+            70.. => "High priority",
+            35.. => "Medium priority",
+            1.. => "Low priority",
+            0 => "No priority",
+        }
+    }
+}
+
+fn ranked_indices(weights: &[u32]) -> Vec<usize> {
+    let mut indices: Vec<_> = (0..weights.len()).collect();
+    // Stable order gives equal weights their clipboard order.
+    indices.sort_by_key(|&i| std::cmp::Reverse(weights[i]));
+    indices
+}
+
+fn ranks(weights: &[u32]) -> Vec<ModifierRank> {
+    let mut ranks = vec![
+        ModifierRank {
+            position: 0,
+            weight: 0
+        };
+        weights.len()
+    ];
+    for (position, index) in ranked_indices(weights).into_iter().enumerate() {
+        ranks[index] = ModifierRank {
+            position: position + 1,
+            weight: weights[index],
+        };
+    }
+    ranks
+}
+
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct PriceModifiers {
+    #[serde(default)]
+    pub ranks: Vec<ModifierRank>,
     pub enabled_indices: HashSet<usize>,
     pub filters: ModifierFilters,
     pub rolls: Vec<Option<f64>>,
@@ -28,7 +71,8 @@ pub struct PriceModifiers {
 
 impl PriceModifiers {
     pub fn from_item(item: &ParsedItem) -> Self {
-        let (enabled_indices, filters) = item.default_modifier_filters();
+        let weights = item.modifier_weights();
+        let (enabled_indices, filters) = item.select_modifiers(&weights, true);
         let mods = item.all_mods();
         let rolls = mods
             .iter()
@@ -40,6 +84,7 @@ impl PriceModifiers {
             })
             .collect();
         Self {
+            ranks: ranks(&weights),
             enabled_indices,
             filters,
             supported_indices: (0..mods.len()).collect(),
@@ -77,6 +122,7 @@ impl ModMatcher {
         let has_elemental_total = self.has_stat("pseudo.pseudo_total_elemental_resistance");
         let (enabled_indices, filters) = item.select_modifiers(&weights, has_elemental_total);
         PriceModifiers {
+            ranks: ranks(&weights),
             enabled_indices,
             filters,
             rolls,
@@ -503,10 +549,8 @@ impl ParsedItem {
         } else {
             1
         };
-        let mut indices: Vec<_> = (0..weights.len())
-            .filter(|&i| weights[i] >= minimum)
-            .collect();
-        indices.sort_by_key(|&i| std::cmp::Reverse(weights[i]));
+        let mut indices = ranked_indices(weights);
+        indices.retain(|&i| weights[i] >= minimum);
         let class = self.modifier_class();
         let limit = match self.rarity {
             Rarity::Waystone => {

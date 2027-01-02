@@ -1345,6 +1345,27 @@ button:disabled {
   flex: 1 1 0;
   min-width: 0;
 }
+.mod-details {
+  display: flex;
+  flex-wrap: wrap;
+  column-gap: 12px;
+  row-gap: 2px;
+  font: 12px/1.35 var(--font-sans);
+}
+.mod-details__rank {
+  color: var(--accent);
+  font-weight: 500;
+  text-decoration: underline dotted var(--accent-dim);
+  text-underline-offset: 3px;
+}
+.mod-details__price {
+  color: var(--text-secondary);
+}
+.mod-details__note {
+  color: var(--text-muted);
+  font: 12px/1.4 var(--font-sans);
+  padding: 0 8px;
+}
 .mod-row__type {
   color: var(--text-muted);
   font-family: var(--font-sans);

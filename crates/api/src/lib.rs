@@ -218,6 +218,8 @@ pub struct PriceSummary {
     pub omitted_trade_filters: Vec<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub trade_query: Option<TradeTabQuery>,
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub modifier_contributions: BTreeMap<usize, poe2holder_core::ModifierContribution>,
 }
 
 // MARK: - Fetched listings
@@ -750,6 +752,16 @@ mod tests {
         assert_eq!(base["dps"]["min"], 10.0);
         assert!(base["dps"].get("max").is_none());
         assert!(base.get("ar").is_none());
+    }
+
+    #[test]
+    fn modifier_contributions_round_trip_by_clipboard_index() {
+        let summary: PriceSummary = serde_json::from_value(serde_json::json!({
+            "modifierContributions": {"2": {"withMedian": 10.0, "withoutMedian": 5.0, "withCount": 4, "withoutCount": 3}}
+        })).unwrap();
+        assert_eq!(summary.modifier_contributions[&2].percent(), 50.0);
+        let value = serde_json::to_value(summary).unwrap();
+        assert_eq!(value["modifierContributions"]["2"]["withCount"], 4);
     }
 
     #[test]

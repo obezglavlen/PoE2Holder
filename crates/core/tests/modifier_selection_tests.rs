@@ -201,3 +201,40 @@ Area has patches of Ignited Ground"#,
     assert_eq!(item.waystone_pack_size, Some(12));
     assert_eq!(item.default_modifier_filters().0, HashSet::from([1]));
 }
+
+#[test]
+fn positions_cover_unchecked_rows_and_break_ties_in_item_order() {
+    let item = ItemParser::parse("Item Class: Helmets\nRarity: Rare\nTest\nCap\n--------\n+24 to maximum Mana\n+70 to maximum Life\n+25% to Fire Resistance\n+30% to Cold Resistance\n+4 to Light Radius").unwrap();
+    let defaults = poe2holder_core::PriceModifiers::from_item(&item);
+    assert_eq!(defaults.enabled_indices, HashSet::from([1, 2, 3]));
+    assert_eq!(
+        defaults
+            .ranks
+            .iter()
+            .map(|r| r.position)
+            .collect::<Vec<_>>(),
+        vec![4, 1, 2, 3, 5]
+    );
+    assert_eq!(defaults.ranks[1].priority(), "High priority");
+    assert_eq!(defaults.ranks[2].priority(), "Medium priority");
+    assert_eq!(defaults.ranks[0].priority(), "Low priority");
+    assert_eq!(defaults.ranks[4].priority(), "No priority");
+}
+
+#[test]
+fn contributions_use_medians_for_even_and_odd_samples() {
+    let mut with = vec![100.0, 10.0, 9.0];
+    let mut without = vec![12.0, 4.0, 6.0, 2.0];
+    let estimate = poe2holder_core::ModifierContribution::compare(&mut with, &mut without).unwrap();
+    assert_eq!((estimate.with_median, estimate.without_median), (10.0, 5.0));
+    assert_eq!(estimate.percent(), 50.0);
+    assert_eq!((estimate.with_count, estimate.without_count), (3, 4));
+}
+
+#[test]
+fn sparse_or_invalid_prices_do_not_support_an_estimate() {
+    let mut with = vec![10.0; 3];
+    let mut without = vec![0.0, f64::NAN, f64::INFINITY, -1.0, 5.0, 5.0];
+    assert!(poe2holder_core::ModifierContribution::compare(&mut with, &mut without).is_none());
+    assert!(poe2holder_core::ModifierContribution::compare(&mut without, &mut with).is_none());
+}

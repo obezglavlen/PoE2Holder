@@ -1136,6 +1136,7 @@ fn mock_summary(payload: &PriceCheckPayload) -> PriceSummary {
         failed_fetch_batches: 0,
         omitted_trade_filters: Vec::new(),
         trade_query: None,
+        modifier_contributions: Default::default(),
     }
 }
 

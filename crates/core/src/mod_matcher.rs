@@ -310,15 +310,31 @@ pub struct ModMatch {
 impl ModMatch {
     /// Only placeholders are rolled values. Literal numbers identify the stat.
     pub fn rolls(&self) -> Vec<f64> {
+        self.rolled_values(&self.r#mod.values)
+    }
+
+    fn rolled_values(&self, values: &[f64]) -> Vec<f64> {
         slots(&self.result.text)
-            .zip(&self.r#mod.values)
+            .zip(values)
             .filter_map(|(slot, value)| (slot == "#").then_some(*value))
             .collect()
     }
 
     pub fn trade_value(&self) -> Option<f64> {
-        let rolls = self.rolls();
-        match rolls.as_slice() {
+        self.value_for_rolls(&self.rolls())
+    }
+
+    /// Read a listing's roll using the matched template, excluding fixed numbers.
+    pub fn listing_value(&self, text: &str) -> Option<f64> {
+        let values = crate::item::extract_values(text);
+        if !fixed_numbers_match(&self.result.text, &values) {
+            return None;
+        }
+        self.value_for_rolls(&self.rolled_values(&values))
+    }
+
+    fn value_for_rolls(&self, rolls: &[f64]) -> Option<f64> {
+        match rolls {
             [low, high]
                 if self.r#mod.text.starts_with("Adds ") && self.r#mod.text.contains("Damage") =>
             {

@@ -61,6 +61,24 @@ struct PricePanelState {
     generation: Signal<u64>,
 }
 
+fn use_price_panel_state() -> PricePanelState {
+    PricePanelState {
+        item: use_signal(|| None),
+        summary: use_signal(|| None),
+        loading: use_signal(|| false),
+        error: use_signal(|| None),
+        enabled_mods: use_signal(PriceModifiers::default),
+        base_stats: use_signal(|| BaseStatFilter::hydrated(None)),
+        filter_equipment_stats: use_signal(|| true),
+        filter_by_base: use_signal(|| true),
+        smart_search: use_signal(|| true),
+        needs_accessibility: use_signal(|| false),
+        league: use_signal(|| "Standard".to_string()),
+        history: use_signal(PriceHistory::default),
+        generation: use_signal(|| 0),
+    }
+}
+
 impl PricePanelState {
     /// Drop results and ignore any in-flight search after an input / league / payload change.
     fn invalidate(mut self) {
@@ -221,6 +239,30 @@ mod price_panel_tests {
     use super::*;
 
     #[test]
+    fn equipment_edits_invalidate_contributions_and_pending_results() {
+        fn app() -> Element {
+            let mut state = use_price_panel_state();
+            let mut summary = PriceSummary::default();
+            summary.modifier_contributions.insert(
+                0,
+                poe2holder_core::ModifierContribution {
+                    with_median: 10.0,
+                    without_median: 5.0,
+                    with_count: 3,
+                    without_count: 3,
+                },
+            );
+            state.summary.set(Some(summary));
+            let previous = (state.generation)();
+            state.set_base_stat(3, "100".into(), String::new());
+            assert!(state.summary.peek().is_none());
+            assert_ne!((state.generation)(), previous);
+            rsx! {}
+        }
+        VirtualDom::new(app).rebuild_in_place();
+    }
+
+    #[test]
     fn equipment_filter_switch_preserves_values_when_reenabled() {
         let mut rows = BaseStatFilter::hydrated(None);
         rows[3].min = "100".into();
@@ -238,21 +280,7 @@ mod price_panel_tests {
 pub fn PriceCheckPanel(#[props(default)] backend: BackendHandle) -> Element {
     use_effect(move || mark_panel_window());
 
-    let state = PricePanelState {
-        item: use_signal(|| None::<ParsedItem>),
-        summary: use_signal(|| None::<PriceSummary>),
-        loading: use_signal(|| false),
-        error: use_signal(|| None::<String>),
-        enabled_mods: use_signal(PriceModifiers::default),
-        base_stats: use_signal(|| BaseStatFilter::hydrated(None)),
-        filter_equipment_stats: use_signal(|| true),
-        filter_by_base: use_signal(|| true),
-        smart_search: use_signal(|| true),
-        needs_accessibility: use_signal(|| false),
-        league: use_signal(|| "Standard".to_string()),
-        history: use_signal(PriceHistory::default),
-        generation: use_signal(|| 0u64),
-    };
+    let state = use_price_panel_state();
 
     {
         let initialized = use_hook(|| Rc::new(Cell::new(false)));
@@ -335,14 +363,17 @@ pub fn PriceCheckPanel(#[props(default)] backend: BackendHandle) -> Element {
             || item.rarity == poe2holder_core::Rarity::Unique)
             && item.identified
             && !item.all_mods().is_empty();
-        let mod_toggles = show_mod_toggles.then(|| ItemCardModToggles {
-            item: Rc::new(item.clone()),
-            selection: (state.enabled_mods)(),
-            on_change: EventHandler::new(move |selection| {
-                let mut signal = state.enabled_mods;
-                signal.set(selection);
-                state.invalidate();
-            }),
+        let mod_toggles = show_mod_toggles.then(|| {
+            ItemCardModToggles::new(
+                &item,
+                (state.enabled_mods)(),
+                summary.as_ref(),
+                EventHandler::new(move |selection| {
+                    let mut signal = state.enabled_mods;
+                    signal.set(selection);
+                    state.invalidate();
+                }),
+            )
         });
         let stat_indices = relevant_base_stat_indices(Some(&item));
         let show_equipment_filter = requires_mod_selection(&item) && !stat_indices.is_empty();

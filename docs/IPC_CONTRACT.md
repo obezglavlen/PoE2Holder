@@ -67,7 +67,7 @@ the UI never touches backend services directly.
 
 | Command | JS args | Returns | Notes |
 |---|---|---|---|
-| `price_modifier_defaults` | `{ item }` | Ranked `enabledIndices`, initial `filters` and numeric `rolls` in clipboard order, using cached trade stats. |
+| `price_modifier_defaults` | `{ item }` | Initial `enabledIndices`, `filters`, numeric `rolls` and `ranks` in clipboard order, using cached trade stats. Each rank has a one-based `position` and a selection `weight`. |
 | `price_check` | `{ payload }` | `Result<PriceSummary, string>` | `payload` = `PriceCheckPayload`. Runs `PriceEstimator::estimate_with_filters`. `selectedModIndices: null` (or omitted) means all mods. |
 | `open_trade_url` | `{ league, searchId? }` | `null` | Opens `https://pathofexile2.com/trade/search/poe2/{league}[/{searchId}]` via the backend. |
 | `scout_currencies` | `{ league }` | `Poe2ScoutCurrency[]` | League currency list (core fallback when the fetch fails). |
@@ -255,6 +255,10 @@ older JSON with only `gamePath`/`logPath`/`prefixPath` still deserialises (`conf
 - `failedFetchBatches` counts failed listing requests in a partial estimate. Partial estimates bypass the cache.
 - `omittedTradeFilters` lists filters removed to fit the trade site's query limit.
 - `tradeQuery` optionally contains the successful `TradeTabQuery` used to create a live search.
+- `modifierContributions` maps clipboard indices to `{ withMedian, withoutMedian, withCount, withoutCount }`.
+  The two groups each need at least three valid distinct listings in the summary currency.
+  Missing keys indicate insufficient data. The estimated share is `(1 - withoutMedian / withMedian) * 100`.
+  One shared comparison search may supply additional listings. Its results stay outside the price summary.
 - `currencyLabel`: human-readable label for `currency` (`"Divine"`, `"Chaos"`, ...).
 - `PricedResult`: `{ id: string, listing: FetchedListing, chaosValue: number | null,
   whisper: string | null }`.

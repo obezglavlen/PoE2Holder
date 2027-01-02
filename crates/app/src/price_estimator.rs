@@ -4,14 +4,16 @@
 //! Sync facade over the async Swift actor; the summary cache is in-memory only.
 //! In-flight coalescing / generation guarding lives in the app shell, not here.
 
-use std::collections::{HashMap, HashSet};
+mod contributions;
+
+use std::collections::{BTreeMap, HashMap, HashSet};
 use std::fmt;
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 use poe2holder_core::{
-    Mod, ModMatch, ModMatcher, ModifierFilters, ParsedItem, PseudoConversion, PseudoConverter,
-    Rarity, StatCondition, ValueRange,
+    Mod, ModMatch, ModMatcher, ModifierContribution, ModifierFilters, ParsedItem, PseudoConversion,
+    PseudoConverter, Rarity, StatCondition, ValueRange,
 };
 use uuid::Uuid;
 
@@ -80,6 +82,7 @@ pub struct PriceSummary {
     pub failed_fetch_batches: usize,
     pub omitted_trade_filters: Vec<String>,
     pub trade_query: Option<TradeQuery>,
+    pub modifier_contributions: BTreeMap<usize, ModifierContribution>,
 }
 
 impl PriceSummary {
@@ -154,6 +157,8 @@ impl PriceSummary {
             failed_fetch_batches: self.failed_fetch_batches,
             omitted_trade_filters: self.omitted_trade_filters.clone(),
             trade_query: self.trade_query.clone(),
+            // The previous comparison used a different set of listings.
+            modifier_contributions: BTreeMap::new(),
         }
     }
 }
@@ -695,6 +700,9 @@ impl PriceEstimator {
             Vec::new(),
         );
         summary.trade_query = Some(query);
+        if item.rarity == Rarity::Unique {
+            self.add_contributions(&mut summary);
+        }
         Ok(summary)
     }
 
@@ -965,6 +973,7 @@ impl PriceEstimator {
         omitted.extend(retry_omitted);
         summary.omitted_trade_filters = omitted;
         summary.trade_query = sent;
+        self.add_contributions(&mut summary);
         Ok(summary)
     }
 
@@ -1349,6 +1358,7 @@ impl PriceEstimator {
             failed_fetch_batches: results.failed_fetch_batches,
             omitted_trade_filters: Vec::new(),
             trade_query: None,
+            modifier_contributions: BTreeMap::new(),
         }
     }
 
@@ -1672,6 +1682,7 @@ mod tests {
             failed_fetch_batches: 0,
             omitted_trade_filters: Vec::new(),
             trade_query: None,
+            modifier_contributions: BTreeMap::new(),
         }
     }
 

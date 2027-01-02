@@ -1101,7 +1101,7 @@ fn first_int(text: &str, pattern: &str) -> Option<i32> {
     captures.get(1)?.as_str().parse::<i32>().ok()
 }
 
-fn extract_values(text: &str) -> Vec<f64> {
+pub(crate) fn extract_values(text: &str) -> Vec<f64> {
     static NUMBERS: std::sync::OnceLock<Regex> = std::sync::OnceLock::new();
     NUMBERS
         .get_or_init(|| Regex::new(r"-?\d+(?:\.\d+)?").unwrap())

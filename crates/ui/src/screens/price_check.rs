@@ -34,7 +34,29 @@ struct PriceCheckState {
     history: Signal<PriceHistory>,
 }
 
+fn use_price_check_state() -> PriceCheckState {
+    PriceCheckState {
+        league: use_signal(|| SETTINGS_LEAGUE().unwrap_or_else(|| "Standard".to_string())),
+        parsed_item: use_signal(|| None),
+        enabled_mod_indices: use_signal(PriceModifiers::default),
+        base_stat_filters: use_signal(|| BaseStatFilter::hydrated(None)),
+        filter_equipment_stats: use_signal(|| true),
+        filter_by_base: use_signal(|| true),
+        smart_search: use_signal(|| true),
+        price_summary: use_signal(|| None),
+        is_loading: use_signal(|| false),
+        error: use_signal(|| None),
+        search_generation: use_signal(|| 0),
+        history: use_signal(PriceHistory::default),
+    }
+}
+
 impl PriceCheckState {
+    fn set_modifiers(mut self, selection: PriceModifiers) {
+        self.enabled_mod_indices.set(selection);
+        self.invalidate();
+    }
+
     /// Drop results and ignore any in-flight search after an input or league change.
     fn invalidate(self) {
         let PriceCheckState {
@@ -203,7 +225,7 @@ impl PriceCheckState {
 #[component]
 pub fn PriceCheckTab(#[props(default)] backend: BackendHandle) -> Element {
     let mut app_state = use_signal(AppState::default);
-    let league = use_signal(|| SETTINGS_LEAGUE().unwrap_or_else(|| "Standard".to_string()));
+    let state = use_price_check_state();
     {
         let initialized = use_hook(|| std::rc::Rc::new(std::cell::Cell::new(false)));
         let backend = backend.clone();
@@ -218,30 +240,6 @@ pub fn PriceCheckTab(#[props(default)] backend: BackendHandle) -> Element {
             });
         });
     }
-    let parsed_item = use_signal(|| None::<ParsedItem>);
-    let mut enabled_mod_indices = use_signal(PriceModifiers::default);
-    let base_stat_filters = use_signal(|| BaseStatFilter::hydrated(None));
-    let price_summary = use_signal(|| None::<PriceSummary>);
-    let is_loading = use_signal(|| false);
-    let error = use_signal(|| None::<String>);
-    let search_generation = use_signal(|| 0u64);
-    let history = use_signal(PriceHistory::default);
-
-    let state = PriceCheckState {
-        league,
-        parsed_item,
-        enabled_mod_indices,
-        base_stat_filters,
-        filter_equipment_stats: use_signal(|| true),
-        filter_by_base: use_signal(|| true),
-        smart_search: use_signal(|| true),
-        price_summary,
-        is_loading,
-        error,
-        search_generation,
-        history,
-    };
-
     use_effect(move || {
         if let Some(next) = SETTINGS_LEAGUE() {
             if next != *state.league.peek() {
@@ -265,10 +263,10 @@ pub fn PriceCheckTab(#[props(default)] backend: BackendHandle) -> Element {
         });
     }
 
-    let item = parsed_item();
-    let loading = is_loading();
-    let error_message = error();
-    let summary = price_summary();
+    let item = (state.parsed_item)();
+    let loading = (state.is_loading)();
+    let error_message = (state.error)();
+    let summary = (state.price_summary)();
 
     let backend_paste = backend.clone();
     let on_paste = move |_| state.paste(&backend_paste, true);
@@ -307,20 +305,23 @@ pub fn PriceCheckTab(#[props(default)] backend: BackendHandle) -> Element {
                 || item.rarity == poe2holder_core::Rarity::Unique)
                 && item.identified
                 && !item.all_mods().is_empty();
-            let mod_toggles = show_mod_toggles.then(|| ItemCardModToggles {
-                item: std::rc::Rc::new(item.clone()),
-                selection: enabled_mod_indices(),
-                on_change: EventHandler::new(move |selection| {
-                    enabled_mod_indices.set(selection);
-                    state.invalidate();
-                }),
+            let mod_toggles = show_mod_toggles.then(|| {
+                ItemCardModToggles::new(
+                    &item,
+                    (state.enabled_mod_indices)(),
+                    summary.as_ref(),
+                    EventHandler::new(move |selection| state.set_modifiers(selection)),
+                )
             });
             let show_equipment_filter = requires_mod_selection(&item) && !base_indices.is_empty();
-            let stat_editor = (show_equipment_filter && (state.filter_equipment_stats)()).then(|| ItemCardStatEditor {
-                filters: base_stat_filters(),
-                indices: base_indices,
-                on_change: on_base_change,
-            });
+            let stat_editor =
+                (show_equipment_filter && (state.filter_equipment_stats)()).then(|| {
+                    ItemCardStatEditor {
+                        filters: (state.base_stat_filters)(),
+                        indices: base_indices,
+                        on_change: on_base_change,
+                    }
+                });
             let results: Element = if loading {
                 rsx! {
                     div {
@@ -344,7 +345,7 @@ pub fn PriceCheckTab(#[props(default)] backend: BackendHandle) -> Element {
                 rsx! {
                     PriceSummaryView {
                         summary,
-                        history: history(),
+                        history: (state.history)(),
                         on_open_trade: move |(target_league, search_id): (String, Option<String>)| {
                             let backend = backend_trade.clone();
                             spawn(async move {
@@ -451,5 +452,42 @@ pub fn PriceCheckTab(#[props(default)] backend: BackendHandle) -> Element {
             }
             {body}
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn changing_minimum_clears_estimates_but_keeps_item_ranks() {
+        fn app() -> Element {
+            let mut state = use_price_check_state();
+            let item = ItemParser::parse(
+                "Rarity: Rare\nTest\nGold Ring\n--------\n+80 to maximum Life\n+50 to maximum Mana",
+            )
+            .unwrap();
+            let mut selection = PriceModifiers::from_item(&item);
+            let ranks = selection.ranks.clone();
+            let mut summary = PriceSummary::default();
+            summary.modifier_contributions.insert(
+                0,
+                poe2holder_core::ModifierContribution {
+                    with_median: 10.0,
+                    without_median: 5.0,
+                    with_count: 3,
+                    without_count: 3,
+                },
+            );
+            state.price_summary.set(Some(summary));
+            let previous = (state.search_generation)();
+            selection.filters.minimums.insert(0, Some(65.0));
+            state.set_modifiers(selection);
+            assert!(state.price_summary.peek().is_none());
+            assert_eq!(state.enabled_mod_indices.peek().ranks, ranks);
+            assert_ne!((state.search_generation)(), previous);
+            rsx! {}
+        }
+        VirtualDom::new(app).rebuild_in_place();
     }
 }

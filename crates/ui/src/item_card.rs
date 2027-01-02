@@ -1,13 +1,14 @@
 //! Universal item card: one normalized model built from clipboard or trade items, plus the
 //! rarity-tinted card component shared by every screen.
 
-use std::collections::HashSet;
+use std::collections::{BTreeMap, HashSet};
+use std::rc::Rc;
 
 use dioxus::prelude::*;
-use poe2holder_api::{FetchedItem, ItemProperty};
+use poe2holder_api::{FetchedItem, ItemProperty, PriceSummary};
 use poe2holder_core::{
     derive_property_stats, parsed_item_derived, resistance_totals, DerivedStats, ModType,
-    ParsedItem, Rarity, ResistanceTotals,
+    ModifierContribution, ParsedItem, Rarity, ResistanceTotals,
 };
 
 use crate::controls::{ButtonKind, PoButton, PoCheckbox};
@@ -77,12 +78,55 @@ fn set_all(selection: &mut PriceModifiers, enabled: bool) {
 /// Modifier indices follow ParsedItem::typed_mods, including unchecked rows.
 #[derive(Clone, PartialEq)]
 pub struct ItemCardModToggles {
-    pub item: std::rc::Rc<ParsedItem>,
-    pub selection: PriceModifiers,
-    pub on_change: EventHandler<PriceModifiers>,
+    item: Rc<ParsedItem>,
+    selection: PriceModifiers,
+    contributions: BTreeMap<usize, ModifierContribution>,
+    currency: String,
+    on_change: EventHandler<PriceModifiers>,
 }
 
 impl ItemCardModToggles {
+    pub fn new(
+        item: &ParsedItem,
+        selection: PriceModifiers,
+        summary: Option<&PriceSummary>,
+        on_change: EventHandler<PriceModifiers>,
+    ) -> Self {
+        let (contributions, currency) = summary
+            .map(|s| (s.modifier_contributions.clone(), s.currency_label.clone()))
+            .unwrap_or_default();
+        Self {
+            item: Rc::new(item.clone()),
+            selection,
+            contributions,
+            currency,
+            on_change,
+        }
+    }
+
+    fn modifier_details(&self, index: usize) -> Element {
+        let Some(rank) = self.selection.ranks.get(index) else {
+            return rsx! {};
+        };
+        let priority = rank.priority();
+        let explanation = format!(
+            "Rank {} of {} by selection weight ({}). Automatic searches favor higher weights based on item class, modifier type, tier and roll. Ties follow item order. Unchecked modifiers count too.",
+            rank.position, self.selection.ranks.len(), rank.weight
+        );
+        let (price, comparison) =
+            contribution_label(self.contributions.get(&index), &self.currency);
+        rsx! {
+            span { class: "mod-details",
+                span { class: "mod-details__rank", title: explanation,
+                    "#{rank.position} · {priority}"
+                }
+                span { class: "mod-details__price", title: comparison,
+                    "{price}"
+                }
+            }
+        }
+    }
+
     fn modifier_row(
         &self,
         modifier: &ItemCardMod,
@@ -132,6 +176,7 @@ impl ItemCardModToggles {
                     span { class: "mod-row__socket", PoCheckbox { checked: enabled } }
                     span { class: "mod-row__body",
                         HighlightedModText { text: modifier.text.clone(), class: text_class.to_string() }
+                        {self.modifier_details(index)}
                     }
                     if let Some(tier) = modifier.tier {
                         PoTierBadge { tier: Some(tier) }
@@ -226,6 +271,23 @@ impl ItemCardModToggles {
         }
         rsx! { for row in rows { {row} } }
     }
+}
+
+fn contribution_label(estimate: Option<&ModifierContribution>, currency: &str) -> (String, String) {
+    let Some(estimate) = estimate else {
+        return ("Insufficient data".into(), format!(
+            "Needs at least {} comparable listings with the modifier and {} without it in the same currency. Other search filters must match.",
+            ModifierContribution::MIN_LISTINGS, ModifierContribution::MIN_LISTINGS
+        ));
+    };
+    let percent = trimmed_number(estimate.percent());
+    let label = format!("Estimated contribution · {percent}% of price");
+    let explanation = format!(
+        "Median with modifier is {} {} ({} listings). Median without it is {} {} ({} listings). The estimate divides the difference by the median with the modifier. Contributions can overlap and may not add up to 100%.",
+        trimmed_number(estimate.with_median), currency, estimate.with_count,
+        trimmed_number(estimate.without_median), currency, estimate.without_count
+    );
+    (label, explanation)
 }
 
 /// Optional result sorting (Trade tab only): clicking a sortable mod, base stat or the price
@@ -702,6 +764,9 @@ pub fn ItemCard(
                 div { class: "item-card__mods",
                     {mods_header}
                     if let Some(toggles) = &mod_toggles {
+                        div { class: "mod-details__note",
+                            "Contributions compare median prices with and without each modifier. They can overlap and may not add up to 100%."
+                        }
                         {toggles.combined_rows()}
                     }
                     for (group_index, group) in mod_groups.iter().enumerate() {
@@ -813,6 +878,48 @@ mod tests {
             display_mode: None,
             r#type: None,
         }
+    }
+
+    #[test]
+    fn unchecked_rows_render_rank_and_price_as_separate_labels() {
+        fn app() -> Element {
+            let item = ItemParser::parse("Item Class: Helmets\nRarity: Rare\nTest\nCap\n--------\n+70 to maximum Life\n+4 to Light Radius").unwrap();
+            let selection = PriceModifiers::from_item(&item);
+            assert!(!selection.enabled_indices.contains(&1));
+            let mut summary = PriceSummary {
+                currency_label: "Divine".into(),
+                ..Default::default()
+            };
+            summary.modifier_contributions.insert(
+                1,
+                ModifierContribution {
+                    with_median: 10.0,
+                    without_median: 5.0,
+                    with_count: 3,
+                    without_count: 3,
+                },
+            );
+            let toggles = ItemCardModToggles::new(
+                &item,
+                selection,
+                Some(&summary),
+                EventHandler::new(|_| {}),
+            );
+            rsx! { ItemCard { data: ItemCardData::from_parsed(&item), mod_toggles: Some(toggles) } }
+        }
+        let mut dom = VirtualDom::new(app);
+        let rendered = dom.rebuild_to_vec().edits;
+        let text = rendered
+            .iter()
+            .filter_map(|edit| match edit {
+                dioxus::core::Mutation::CreateTextNode { value, .. } => Some(value.as_str()),
+                _ => None,
+            })
+            .collect::<Vec<_>>();
+        assert!(text.contains(&"#1 · High priority"));
+        assert!(text.contains(&"#2 · No priority"));
+        assert!(text.contains(&"Estimated contribution · 50% of price"));
+        assert!(text.contains(&"Insufficient data"));
     }
 
     #[test]
